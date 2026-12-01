@@ -5,7 +5,8 @@ Return a fresh vector of inclusive, 1-based endpoints for the **currently stored
 stabilizer generators. Pair `j` gives the first and last occupied sites of
 column `j` of [`stabilizer_matrix`](@ref), in linear site order. Sites between
 the endpoints may be identities. A singleton gives `(q, q)`; rank zero gives
-an empty vector.
+an empty vector. An active identity generator has no endpoints and raises an
+`ArgumentError`.
 
 The query leaves the tableau untouched. Equivalent generator bases can have
 different endpoints. For clipped pairs, call `stabilizer_endpoints(canonicalize_clip!(copy(tab)))`.
@@ -102,8 +103,10 @@ Put the active stabilizers into clipped gauge in linear site order, preserving
 the state, generator phases, destabilizer duality and storage layout. Generators
 that start at the same site have linearly independent local (X,Z) vectors over
 the prime field. The same condition holds separately for generators ending
-there. This applies at every rank. The generator slots keep their order and
-their contents can change.
+there. This applies at every rank and assumes valid, independent input
+generators, including for tableaux constructed with `check=false`. Detecting
+a dependence during elimination can leave such an invalid input partially
+reduced. Generator slots keep their order and their contents can change.
 
 Use [`stabilizer_endpoints`](@ref) to read the resulting endpoint pairs. A
 basis change clears the RCEF certificate used by [`canonicalize!`](@ref).

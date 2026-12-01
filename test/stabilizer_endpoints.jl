@@ -116,7 +116,7 @@ end
 
 @testset "Clipped and RCEF metadata" begin
     for T in (StabilizerTableau, DestabilizerTableau)
-        tab = canonicalize!(T(3, [0 0; 0 0; 0 0; 1 0; 0 1; 1 1]))
+        tab = canonicalize!(T(3, [0 0; 0 0; 0 0; 1 0; 0 1; 1 1; 2 1]))
         @test tab.iscanonical && stabilizer_endpoints(tab) == [(1, 3), (2, 3)]
         before = copy(tab)
         canonicalize_clip!(tab)
@@ -137,5 +137,30 @@ end
         before = copy(tab)
         canonicalize_clip!(tab)
         @test tab == before && st_padding_zero(tab)
+    end
+end
+
+@testset "Packed elimination across word boundaries" begin
+    for layout in (:qudit, :generator), n in (63, 64, 65, 129)
+        # Z₁Zₙ and Zₙ share their right end. Eliminating column n from
+        # column 1 also updates dual n, across a generator word at n > 64.
+        raw = zeros(Int, 2n + 1, n)
+        for j in 1:n
+            raw[n+j, j] = 1
+        end
+        raw[2n, 1] = 1
+        raw[end, n] = 2
+        packed = DestabilizerTableau(2, raw; layout, eltype=Bits)
+        unpacked = DestabilizerTableau(2, raw; layout, eltype=UInt8)
+        @test first(stabilizer_endpoints(packed)) == (1, n)
+        canonicalize_clip!(packed)
+        canonicalize_clip!(unpacked)
+        @test stabilizer_endpoints(packed) == [(j, j) for j in 1:n]
+        @test stabilizer_matrix(packed) == stabilizer_matrix(unpacked)
+        @test destabilizer_matrix(packed) == destabilizer_matrix(unpacked)
+        @test packed.phase[1] == 2 && st_padding_zero(packed)
+        # For this final Z product basis the dual X block must be identity.
+        D = destabilizer_matrix(packed)
+        @test all(D[q,j] == (q == j) for q in 1:n, j in 1:n)
     end
 end
