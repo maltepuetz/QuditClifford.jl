@@ -17,6 +17,8 @@ DestabilizerTableau
 StabilizerTableau
 reset!
 canonicalize!
+canonicalize_clip!
+stabilizer_endpoints
 is_pure
 stabilizer_matrix
 destabilizer_matrix

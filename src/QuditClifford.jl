@@ -15,8 +15,8 @@ export AbstractTableau, StabilizerTableau, DestabilizerTableau,
     entanglement_negativity, mutual_information, tripartite_information,
     conditional_mutual_information,
     measure!, dephase!, traceout!, AbstractPauli, FewQuditPauli, GeneralPauli,
-    SinglePauli, DoublePauli, TriplePauli, NPauli, canonicalize!, expect!, expect_int!,
-    is_pure,
+    SinglePauli, DoublePauli, TriplePauli, NPauli, canonicalize!, canonicalize_clip!,
+    stabilizer_endpoints, expect!, expect_int!, is_pure,
     AbstractClifford, Fourier, Phase, Multiplier, PauliGate, SUM, CPhase, SWAP,
     CliffordOperator,
     apply!, conjugate,
@@ -57,6 +57,7 @@ include("measure_bits.jl")
 include("span_decomposition_bits.jl")
 include("canonicalize_qudit_major.jl")
 include("canonicalize_bits.jl")
+include("clipped_gauge.jl")
 include("entanglement_entropy.jl")
 include("channels.jl")
 include("entanglement_negativity.jl")

@@ -8,6 +8,12 @@ dependency bump — carries the `skip-changelog` label instead.
 
 ## Unreleased
 
+### Added
+
+- `stabilizer_endpoints(tab)` returns exact endpoints in stored generator order.
+  Use `canonicalize_clip!(tab)` to put pure or mixed prime-qudit tableaux in
+  clipped gauge for one-dimensional analysis.
+
 ### Changed
 
 - **Breaking:** `canonicalize!(tab)` now returns the input tableau. Calls that
