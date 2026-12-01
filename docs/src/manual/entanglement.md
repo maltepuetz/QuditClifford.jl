@@ -7,8 +7,8 @@ DocTestSetup = :(using QuditClifford)
 
 Every entropy-like quantity of a stabilizer state is a whole number of
 ``\log d`` units, and the package returns that number as an `Int`: `1` means
-``\log d``, so one ebit for qubits and one trit for qutrits. All functions on
-this page read only the X and Z rows, so they work with `storephase=false`, and
+``\log d``, so one ebit for qubits and one trit for qutrits. The entropy functions
+read only the X and Z rows, so they work with `storephase=false`, and
 they leave the represented state unchanged.
 
 | Function | Quantity |
@@ -212,3 +212,37 @@ one call to be disjoint, throwing `ArgumentError` otherwise.
 [`entanglement_entropy`](@ref) alone lets you skip that ``O(n)`` check with
 `check=false`; an invalid subsystem then gives a wrong result or an
 out-of-bounds access.
+
+## Generator endpoints on a chain
+
+[`stabilizer_endpoints`](@ref) returns a fresh vector in active stabilizer
+column order. Each pair is the first and last occupied site, inclusive.
+Interior sites may be identities. The site order is always `1:n`, so a
+generator acting only at the two ends of a periodic chain has endpoints
+`(1, n)`.
+
+The query reads the **stored generator basis**. To obtain clipped endpoints
+while keeping that basis, clip a copy explicitly.
+
+```jldoctest
+julia> tab = StabilizerTableau(2, [0 0; 0 0; 1 0; 1 1]);  # Z₁Z₂, Z₂
+
+julia> stabilizer_endpoints(tab) == [(1, 2), (2, 2)]
+true
+
+julia> clipped = canonicalize_clip!(copy(tab));
+
+julia> stabilizer_endpoints(clipped) == [(1, 1), (2, 2)]
+true
+
+julia> stabilizer_endpoints(tab) == [(1, 2), (2, 2)]
+true
+```
+
+In clipped gauge, the entropy of a contiguous interval in log-`d` units
+equals its length minus the number of clipped pairs wholly inside it. This
+holds for pure and mixed tableaux, including rank zero. For pure states
+the entropy across a cut also equals half the number of crossing pairs.
+[`canonicalize_clip!`](@ref) preserves the signed state and updates the duals
+of a destabilizer tableau. A change of basis clears the certificate for the
+RCEF computed by [`canonicalize!`](@ref).
