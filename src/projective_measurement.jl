@@ -130,74 +130,6 @@ function _commutes_with_generators(tab::AbstractTableau, L::TableauLayout, op::A
     return true
 end
 
-#########################################################
-# Column update primitive used in noncommuting branch   #
-#########################################################
-
-"""
-Multiply a tableau column by (pivot_workspace)^a on the RIGHT, with correct phase updates.
-
-This is used in the noncommuting update of `dephase!`:
-    g_i <- g_i * (g_pivot)^a
-where the X and Z exponents of g_pivot are stored in pivot_workspace and its
-phase exponent is `kws` (0 without a phase row).
-
-- XZ rows are updated linearly mod d.
-- If storephase=false: no phase bookkeeping.
-- If storephase=true:
-    odd prime d:
-        (ω^k X^x Z^z)(ω^k' X^x' Z^z') = ω^(k+k' + x'·z) X^(x+x') Z^(z+z')
-    d=2:
-        use phase mod 4 as i^k and cross-term contributes 2*(x'·z) mod 4.
-"""
-function mul_col_by_workspace_power!(
-    tab::AbstractTableau,
-    L::TableauLayout,
-    col::Int,
-    a::Int,
-    kws::Int,
-)
-    stab = _stab(tab, L)
-    genws = tab.pivot_workspace
-    n = tab.n
-    d = tab.d
-
-    a == 0 && return nothing
-
-    # If we store phase, compute cross term using the OLD target Z (before XZ update)
-    if tab.storephase
-        phase = _phase(tab)
-        d_phase = phase_modulus(d)
-
-        if d == 2
-            # a ∈ {0,1} and a != 0, so a == 1
-            # cross = x_ws · z_col_old   (mod 2)
-            cross = dot_xz_ws_vs_col(genws, stab, col, d)  # uses old tab Z entries
-            phase[col] = mod(phase[col] + kws + 2 * cross, d_phase)
-        else
-            inv2 = tab.inversemod(2, d)
-
-            # Phase of (ws)^a:
-            # k_power = a*k_ws + C(a,2)*(x_ws · z_ws)  (mod d)
-            xdotz_ws = dot_xz_ws(genws, n, d)
-            k_power = mod(a * kws + binom2_mod_oddprime(a, d, inv2) * xdotz_ws, d_phase)
-
-            # cross = a*(x_ws · z_col_old) (mod d)
-            cross_base = dot_xz_ws_vs_col(genws, stab, col, d)  # x_ws · z_col_old
-            cross = mod(a * cross_base, d)
-
-            phase[col] = mod(phase[col] + k_power + cross, d_phase)
-        end
-    end
-
-    # Now update XZ: col <- col + a*ws  (mod d)
-    # genws is a separate array from the block of the same element type, and its
-    # contents were copied out of a tableau column, so they are reduced.
-    _gen_addmul!(stab, col, genws, a, d)
-
-    return nothing
-end
-
 ##############################################################
 # Noncommuting-branch update, restricted to the pivot support #
 ##############################################################
@@ -243,24 +175,50 @@ function _prepare_pivot_update(tab::AbstractTableau, L::TableauLayout, pivot::In
     genws = tab.pivot_workspace
     n = tab.n
     d = tab.d
-    _copy_gen!(genws, stab, pivot)
+    lo, hi = tab.support_lo[pivot], tab.support_hi[pivot]
     sites = tab.zacc_workspace
-    nsupp = _column_support!(sites, stab, pivot)
-    sparse = _pivot_support_is_sparse(nsupp, n)
-    if sparse
-        s = 0
-        @inbounds for k in 1:nsupp
-            q = sites[k]
-            s += Int(genws[q]) * Int(genws[n+q])
+    nsupp = 0
+    xz = 0
+    @inbounds for q in lo:hi
+        x, z = _xget(stab, q, pivot), _zget(stab, q, pivot)
+        genws[q] = x
+        genws[n+q] = z
+        if (x | z) != 0
+            nsupp += 1
+            sites[nsupp] = q
+            xz += x * z
         end
-        xzws = mod(s, d)
-    else
-        xzws = dot_xz_ws(genws, n, d)
     end
+    # A dense consumer can only read the workspace when every site was written.
+    sparse = lo != 1 || hi != n || _pivot_support_is_sparse(nsupp, n)
+    xzws = mod(xz, d)
     kws = tab.storephase ? _phase(tab)[pivot] : 0
     inv2 = d == 2 ? 0 : tab.inversemod(2, d)
     ninv = mod(-tab.inversemod(comm0, d), d)
     return _PivotUpdate(nsupp, sparse, ninv, kws, xzws, inv2)
+end
+
+# The old pivot support is already in zacc_workspace. The caller installs
+# the sampled phase after these exponent writes.
+@inline function _replace_measured_pivot!(tab, L, j, _, opc::NPauli, count)
+    b = _stab(tab, L)
+    @inbounds for k in 1:count
+        q = tab.zacc_workspace[k]
+        _xset!(b, 0, q, j)
+        _zset!(b, 0, q, j)
+    end
+    @inbounds for k in eachindex(opc.qudits)
+        q = opc.qudits[k]
+        _xset!(b, opc.xs[k], q, j)
+        _zset!(b, opc.zs[k], q, j)
+    end
+    _set_support!(tab, j, _operand_bounds(tab, opc))
+    return nothing
+end
+@inline function _replace_measured_pivot!(tab, L, j, op, ::AbstractVector, count)
+    tab.support_lo[j], tab.support_hi[j] = 1, tab.n
+    set_operator!(tab, L, j, op)
+    return nothing
 end
 
 # The phase of g_col * g_p^a and, for a `DestabilizerTableau`, its
@@ -290,15 +248,13 @@ end
 end
 
 # g_col <- g_col * g_p^a for the prepared pivot. Same phase arithmetic as
-# `mul_col_by_workspace_power!`, with the pivot terms read from `pu`; for a
+# the dense column product, with the pivot terms read from `pu`; for a
 # `DestabilizerTableau` it also patches `xdotz_cache[col]` from
 #     (x + a x_p)·(z + a z_p) = x·z + a (x_p·z + x·z_p) + a² x_p·z_p.
 @inline function _absorb_pivot_power!(tab::AbstractTableau, L::TableauLayout, col::Int, a::Int,
                                       pu::_PivotUpdate)
     a == 0 && return nothing
     stab = _stab(tab, L)
-    xg = _xgen(stab, col)
-    zg = _zgen(stab, col)
     genws = tab.pivot_workspace
     n = tab.n
     d = tab.d
@@ -310,20 +266,22 @@ end
     # entry widened to `Int` before it multiplies.
     cb = 0
     cz = 0
-    if pu.sparse
+    if pu.sparse || tab isa _BitTableau
         if track
             @inbounds for k in 1:pu.nsupp
                 q = sites[k]
-                cb += Int(genws[q]) * Int(zg[q])
-                cz += Int(xg[q]) * Int(genws[n+q])
+                cb += Int(genws[q]) * _zget(stab, q, col)
+                cz += _xget(stab, q, col) * Int(genws[n+q])
             end
         elseif tab.storephase
             @inbounds for k in 1:pu.nsupp
                 q = sites[k]
-                cb += Int(genws[q]) * Int(zg[q])
+                cb += Int(genws[q]) * _zget(stab, q, col)
             end
         end
     else
+        xg = _xgen(stab, col)
+        zg = _zgen(stab, col)
         if track
             @turbo for q in 1:n
                 cb += Int(genws[q]) * Int(zg[q])
@@ -338,10 +296,9 @@ end
     _absorb_pivot_scalars!(tab, col, a, mod(cb, d), cz, pu)
 
     # genws is a separate array from the block of the same element type, and its
-    # contents were copied out of a tableau column, so they are reduced. Outside
-    # the pivot support genws is zero, so the site-restricted update gives the
-    # dense result.
-    if pu.sparse
+    # contents were copied out of a tableau column, so they are reduced. Only the indicated
+    # sites contribute; other workspace entries can belong to a previous pivot.
+    if pu.sparse || tab isa _BitTableau
         _gen_addmul_sites!(stab, col, genws, sites, pu.nsupp, a, d)
     else
         _gen_addmul!(stab, col, genws, a, d)
@@ -404,7 +361,13 @@ end
 
     # noncommuting branch: update destabilizers
     inv_comm0 = tab.inversemod(comm0, d)
-    _gen_mulcopy!(destab, pivot, tab.pivot_workspace, inv_comm0, d)
+    if pu.sparse
+        _zero_gen!(destab, pivot)
+        _gen_addmul_sites!(destab, pivot, tab.pivot_workspace, tab.zacc_workspace,
+                           pu.nsupp, inv_comm0, d)
+    else
+        _gen_mulcopy!(destab, pivot, tab.pivot_workspace, inv_comm0, d)
+    end
 
     # Every dual must stay orthogonal to the newly written generator, which now
     # holds the measured operator. Pairing each dual against it over all 2n rows
@@ -704,6 +667,34 @@ _measure!(rng::Random.AbstractRNG, tab::AbstractTableau, L::TableauLayout, op::A
           outcome::Union{Int,Nothing}, phase_policy::Int) =
     _measure_generic!(rng, tab, L, op, outcome, phase_policy)
 
+# Keep the commutator scan separate from the pivot update. In the generator-major
+# loop most candidates miss; carrying the pivot workspace and phase state
+# through each of those iterations costs more than the interval test itself.
+@noinline function _next_anticommuting(tab, stab, op, start, m, d)
+    full = tab.support_gate_state == _BoundsFull
+    for j in start:m
+        full || _may_hit(tab, j, op) || continue
+        raw = commutation_col(stab, j, op)
+        iszero(raw) && continue
+        c = mod(raw, d)
+        iszero(c) || return j, c
+    end
+    return 0, 0
+end
+
+# Every later generator with a nonzero commutator absorbs the old pivot.
+function _update_anticommuting_receivers!(tab, L, stab, opc, pivot, m, pu)
+    d = tab.d
+    lo, hi = tab.zacc_workspace[1], tab.zacc_workspace[pu.nsupp]
+    i, c = _next_anticommuting(tab, stab, opc, pivot + 1, m, d)
+    while i != 0
+        _include_support!(tab, i, lo, hi)
+        _absorb_pivot_power!(tab, L, i, mod(c * pu.ninv, d), pu)
+        i, c = _next_anticommuting(tab, stab, opc, i + 1, m, d)
+    end
+    return nothing
+end
+
 # The per-generator `measure!`, for every layout of unpacked storage. A packed
 # tableau has its own `_measure!` methods; of this function only the commuting
 # branch (`_measure_commuting!`) runs on packed storage, through the leaves.
@@ -711,81 +702,24 @@ function _measure_generic!(rng::Random.AbstractRNG, tab::AbstractTableau, L::Tab
                            op::AbstractPauli, outcome::Union{Int,Nothing}, phase_policy::Int)
     kop = _measurement_phase(tab, op, outcome, phase_policy)
     d = tab.d
-    n = tab.n
     m = tab.m
 
-    # Outcome of a random branch, drawn on reaching one.
-    t = 0
-
-    comm0 = 0  # commutation with the first non-commuting generator
-    pivot = 0
-    pu = _PivotUpdate(0, false, 0, 0, 0, 0)
-
-    # Dot products with unreduced exponents can overflow. A dense operand lives
-    # in res_workspace, which nothing in this loop writes; the commuting branch
-    # below overwrites it from `op` again.
     opc = _commutation_operand!(tab, op)
     stab = _stab(tab, L)
+    pivot, comm0 = _next_anticommuting(tab, stab, opc, 1, m, d)
+    pivot == 0 && return _measure_commuting!(rng, tab, L, op, kop, outcome)
 
-    for i in 1:m
-
-        # commutator of generator i with the operator; most generators of a
-        # local state miss the operator's support entirely, and a zero dot
-        # needs no reduction
-        craw = commutation_col(stab, i, opc)
-        craw == 0 && continue
-        commutator = mod(craw, d)
-
-        ### case a: if they commute we continue
-        commutator == 0 && continue
-
-        ### case b:
-        # If the current generator is the first one that does not commute, we replace it
-        # by the measured operator (with phase chosen to match the sampled outcome).
-        # Else we multiply the generator with the generator that we replaced to some power.
-        # The power is chosen, such that the new generator commutes with the operator.
-        if comm0 == 0 # first non-commuting generator becomes pivot
-            # The outcome is random; draw it before anything in tab changes.
-            t = _random_outcome(rng, outcome, d)
-
-            # store generator i in workspace, with everything the later
-            # generators need from it, and then replace it by the operator
-            pu = _prepare_pivot_update(tab, L, i, commutator)
-
-            # replace generator i by op (phase-aware if storephase=true)
-            set_operator!(tab, L, i, op)
-
-            # IMPORTANT for mixed-state measurement:
-            # we override the phase so that the new generator stabilizes the post-measurement state,
-            # dependent on the sampled outcome, and the phase of the input operator.
-            if tab.storephase
-                _phase(tab)[i] = _measured_generator_phase(t, kop, d)
-            end
-
-            comm0 = commutator
-            pivot = i
-            _on_noncommuting_col_updated!(tab, L, i)
-        else
-            # multiply generator i by the (generator that we replaced)^(a)
-            # where a = mod(-commutator * invmod(comm0, d), d)
-            # this ensures that the new generator commutes with the operator;
-            # the update also keeps xdotz_cache[i] current.
-            a = mod(commutator * pu.ninv, d)
-            _absorb_pivot_power!(tab, L, i, a, pu)
-        end
+    t = _random_outcome(rng, outcome, d)
+    pu = _prepare_pivot_update(tab, L, pivot, comm0)
+    _replace_measured_pivot!(tab, L, pivot, op, opc, pu.nsupp)
+    if tab.storephase
+        _phase(tab)[pivot] = _measured_generator_phase(t, kop, d)
     end
-
-    ######################################################
-    # If comm0 != 0, we were in the noncommuting branch. #
-    # Measurement was random, tableau has been updated,  #
-    # and `t` is the returned measurement result.        #
-    ######################################################
-    if comm0 != 0
-        _after_noncommuting_measurement!(tab, L, pivot, comm0, m, pu)
-        tab.iscanonical = false
-        return t
-    end
-    return _measure_commuting!(rng, tab, L, op, kop, outcome)
+    _on_noncommuting_col_updated!(tab, L, pivot)
+    _update_anticommuting_receivers!(tab, L, stab, opc, pivot, m, pu)
+    _after_noncommuting_measurement!(tab, L, pivot, comm0, m, pu)
+    tab.iscanonical = false
+    return t
 end
 
 # The outcome fixed by the state for an in-span operator with reduced phase
@@ -842,6 +776,7 @@ function _measure_commuting!(rng::Random.AbstractRNG, tab::AbstractTableau, L::T
 
     newcol = m + 1
     tab.m = newcol
+    _set_support!(tab, newcol, _operand_bounds(tab, op))
     set_operator!(tab, L, newcol, op)
     if tab.storephase
         _phase(tab)[newcol] = _measured_generator_phase(t, kop, d)

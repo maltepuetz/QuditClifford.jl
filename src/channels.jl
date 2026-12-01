@@ -36,6 +36,14 @@ function _drop_generator!(tab::AbstractTableau, L::TableauLayout, j::Int)
         phase[last] = 0
     end
     _on_generator_dropped!(tab, L, j, last)
+    tab.support_lo[j], tab.support_hi[j] = tab.support_lo[last], tab.support_hi[last]
+    tab.support_lo[last], tab.support_hi[last] = tab.n+1, 0
+    if tab.only_bounded_col == j
+        tab.only_bounded_col = 0
+        tab.support_gate_state = _BoundsFull
+    elseif tab.only_bounded_col == last
+        tab.only_bounded_col = j
+    end
     tab.m = last - 1
     return nothing
 end
@@ -94,28 +102,10 @@ function _dephase_generic!(tab::AbstractTableau, L::TableauLayout, op::AbstractP
     opc = _commutation_operand!(tab, op)
 
     stab = _stab(tab, L)
-    pivot = 0
-    comm0 = 0
-    kws = 0
-    for i in 1:m
-        c = mod(commutation_col(stab, i, opc), d)
-        c == 0 && continue
-        if pivot == 0
-            # The pivot is kept in pivot_workspace, its phase in `kws`, and it
-            # is removed afterwards; the other noncommuting generators absorb a
-            # power of it.
-            _copy_gen!(tab.pivot_workspace, stab, i)
-            kws = tab.storephase ? _phase(tab)[i] : 0
-            pivot = i
-            comm0 = c
-        else
-            a = mod(-c * tab.inversemod(comm0, d), d)
-            mul_col_by_workspace_power!(tab, L, i, a, kws)
-            _on_noncommuting_col_updated!(tab, L, i)
-        end
-    end
-
+    pivot, c = _next_anticommuting(tab, stab, opc, 1, m, d)
     pivot == 0 && return tab
+    pu = _prepare_pivot_update(tab, L, pivot, c)
+    _update_anticommuting_receivers!(tab, L, stab, opc, pivot, m, pu)
     _drop_generator!(tab, L, pivot)
     tab.iscanonical = false
     return tab
@@ -213,6 +203,7 @@ function _prepare_sites!(tab::AbstractTableau, L::TableauLayout, sites, basis)
         newcol = tab.m + 1
         _set_site_column!(stab, phase, tab.d, newcol, Int(q),
                           _reset_basis_at(basis, k), tab.storephase)
+        _set_support!(tab, newcol, (Int(q), Int(q)))
         tab.m = newcol
         _copy_gen!(res, stab, newcol)
         _after_append_measurement!(tab, L, newcol, res)

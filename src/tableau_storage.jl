@@ -227,6 +227,7 @@ function _load_stabilizer_matrix!(tab::AbstractTableau, L::TableauLayout, S::Abs
     _check_generator_matrix_size(S, 2n + (tab.storephase ? 1 : 0), n)
     _generator_major_view(L, tab.stab_x) .= _reduced_entry.(E, view(S, 1:n, :), d)
     _generator_major_view(L, tab.stab_z) .= _reduced_entry.(E, view(S, n+1:2n, :), d)
+    _read_support!(tab, _stab(tab, L), n)
     tab.storephase && (tab.phase .= _reduced_entry.(Int, view(S, 2n + 1, :), phase_modulus(d)))
     return tab
 end
@@ -246,7 +247,9 @@ end
 # bits stay zero.
 function _load_stabilizer_matrix!(tab::_BitTableau, L::TableauLayout, S::AbstractMatrix{<:Integer})
     _check_generator_matrix_size(S, 2tab.n + (tab.storephase ? 1 : 0), tab.n)
-    return _load_bit_generators!(tab, L, S, tab.n)
+    _load_bit_generators!(tab, L, S, tab.n)
+    _read_support!(tab, _stab(tab, L), tab.n)
+    return tab
 end
 
 # Generators `1:ncols` of the packed `tab`, and their phases, from the columns
@@ -312,7 +315,7 @@ _workspace_eltype(::Type{Bits}) = UInt8
 
 function _new_workspaces(::Type{E}, n::Int, storephase::Bool) where {E}
     U = _workspace_eltype(E)
-    return (zeros(Int, 2n + (storephase ? 1 : 0)), zeros(U, 2n), zeros(U, n, 3),
+    return (0, _BoundsTracked, fill(n+1, n), zeros(Int, n), zeros(Int, 2n + (storephase ? 1 : 0)), zeros(U, 2n), zeros(U, n, 3),
             _new_word_workspace(E, n), zeros(Int, 2n), _new_cache(E, n),
             zeros(Int, 2n), zeros(Int, n), zeros(Int, n))
 end
@@ -322,7 +325,7 @@ _new_rank_workspaces(::Type{E}, d::Int, n::Int) where {E} =
 _copied_stab(tab::AbstractTableau) =
     (_copy_gen_block(tab.stab_x, tab.n), _copy_gen_block(tab.stab_z, tab.n), copy(tab.phase))
 _copied_workspaces(tab::AbstractTableau) =
-    (zero(tab.generator_workspace), zero(tab.pivot_workspace), zero(tab.coeff_workspace),
+    (tab.only_bounded_col, tab.support_gate_state, copy(tab.support_lo), copy(tab.support_hi), zero(tab.generator_workspace), zero(tab.pivot_workspace), zero(tab.coeff_workspace),
      zero(tab.word_workspace), copy(tab.pivcol_of_row), copy(tab.xdotz_cache),
      zero(tab.res_workspace), zero(tab.c_workspace), zero(tab.zacc_workspace))
 _copied_rank_workspaces(tab::AbstractTableau) = (zero(tab.rank_workspace), zero(tab.bit_workspace))
@@ -401,6 +404,7 @@ function _matrix_tableau(::Type{T}, ::Type{E}, d::Int, tableau::AbstractMatrix{<
     tab.m = shape.m
     L = _layout_marker(tab)
     packed ? _load_bit_generators!(tab, L, S, shape.m) : _load_generators!(tab, S, shape.m)
+    _read_support!(tab, _stab(tab, L), shape.m)
     _init_from_generators!(tab, L, check)
     return packed ? tab : _apply_layout!(tab, layout)
 end
@@ -432,6 +436,10 @@ function _copy_tableau!(dst::AbstractTableau, src::AbstractTableau)
     dst === src && return dst
     _copy_block!(dst.stab_x, src.stab_x)
     _copy_block!(dst.stab_z, src.stab_z)
+    dst.only_bounded_col = src.only_bounded_col
+    dst.support_gate_state = src.support_gate_state
+    copyto!(dst.support_lo, src.support_lo)
+    copyto!(dst.support_hi, src.support_hi)
     copyto!(dst.phase, src.phase)
     _copy_duals!(dst, src)
     copyto!(dst.pivcol_of_row, src.pivcol_of_row)

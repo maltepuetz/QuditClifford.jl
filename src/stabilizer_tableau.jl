@@ -101,6 +101,11 @@ mutable struct StabilizerTableau{IM<:InverseMod, E<:_StorageEltype, W<:Union{E, 
     layout::Union{GeneratorMajor, QuditMajor}  # GeneratorMajor: generator j in column j; QuditMajor: in row j
     inversemod::IM                     # inverse mod function for dimension d
 
+    only_bounded_col::Int              # positive when all other active intervals are full
+    support_gate_state::_SupportGateState
+    support_lo::Vector{Int}            # conservative first occupied site per stabilizer
+    support_hi::Vector{Int}            # conservative last occupied site per stabilizer
+
     # workspaces
     generator_workspace::Vector{Int}   # length 2n + storephase
     pivot_workspace::Vector{E}         # length 2n, [x; z] of a measure!/dephase! pivot (no phase)
@@ -276,6 +281,17 @@ function _reset_preset!(tab::AbstractTableau, L::TableauLayout, state_norm::Symb
                         zeroed::Bool = false)
     m = zeroed ? _fill_preset!(_stab(tab, L), _phase(tab), tab.d, tab.n, state_norm, basis_spec, tab.storephase) :
                  _preset_tableau!(_stab(tab, L), _phase(tab), tab.d, tab.n, state_norm, basis_spec, tab.storephase)
+    tab.only_bounded_col = 0
+    tab.support_gate_state = _BoundsTracked
+    for j in 1:tab.n
+        if j > m
+            tab.support_lo[j], tab.support_hi[j] = tab.n+1, 0
+        elseif state_norm == :ghz
+            tab.support_lo[j], tab.support_hi[j] = j == 1 ? (1, tab.n) : (j-1, j)
+        else
+            tab.support_lo[j] = tab.support_hi[j] = j
+        end
+    end
     tab.m = m
     tab.iscanonical = false
     _preset_duals!(tab, L, state_norm, basis_spec, zeroed)

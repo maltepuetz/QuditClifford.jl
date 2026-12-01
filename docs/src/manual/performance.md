@@ -145,3 +145,40 @@ first calls are fast in a new session. The workload uses PrecompileTools and
 can be switched off through its preferences. Other argument types, such as a
 tableau built with `eltype = Int`, a different integer type or an unusual
 Pauli representation, compile on first use as usual.
+
+### Measurements on short generators
+
+Both storage layouts keep an inclusive interval around the occupied sites of
+each stored stabilizer generator. On a random measurement, the kernel gathers
+the old pivot inside this interval. Generators that absorb the pivot inherit
+its observed extent. Generator-major storage can also skip a commutator when
+all sites of a sparse operand fall outside the generator's interval.
+Qudit-major storage still computes commutators across generators at the
+operand sites. Phase tracking, the commuting-branch span solve and the
+previous destabilizer's support can each require work outside the pivot interval.
+
+The cache uses two machine integers per generator slot (64 KiB total at
+4096 sites on a 64-bit machine). Cancellation can leave an interval wider
+than its generator. A multisite gate widens intervals for generators acting
+on its targets. After consecutive gates, the kernel can widen all active
+intervals once. Subsequent gates then skip the bounds pass. If a measurement
+tightens just one column, the next gate needs to check only that column.
+`canonicalize!`, `canonicalize_clip!` and loading a tableau restore exact
+bounds. A periodic bond across the ends of a register spans the full linear
+interval. Use [`stabilizer_endpoints`](@ref) for exact endpoints in the
+current basis.
+
+At 4,096 sites, one circuit step consisted of 8,192 public `measure!` calls
+on a pure `StabilizerTableau` with phases off. The table shows median ms/step
+on one Intel Core i7-13700 core with Julia 1.13.4. Each revision ran three
+times from the same equilibrated checkpoint with live event and outcome draws.
+
+| Circuit | Storage | Qudit-major, base → bounded | Generator-major, base → bounded |
+|:--------|:--------|----------------------------:|--------------------------------:|
+| Open Ising, d=2 | `Bits` | 55.4 → 0.77 (71.6×) | 53.4 → 25.61 (2.1×) |
+| Periodic Majorana, d=2 | `Bits` | 72.3 → 2.07 (35.0×) | 95.4 → 62.41 (1.5×) |
+| Open Ising, d=3 | `UInt8` | 377.5 → 11.22 (33.6×) | 517.8 → 19.36 (26.7×) |
+
+Wide generators and interleaved gates change the cost. For example, on a
+2,048-site packed qudit-major tableau prepared with a depth-two brickwork
+circuit, two SUM gates and one measurement took 1.26 µs, up from 1.03 µs.

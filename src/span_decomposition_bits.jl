@@ -548,6 +548,7 @@ function _bit_measure_commuting!(rng::Random.AbstractRNG, tab::_BitTableau, L::T
 
     newcol = m + 1
     tab.m = newcol
+    _set_support!(tab, newcol, _operand_bounds(tab, op))
     set_operator!(tab, L, newcol, op)
     if tab.storephase
         _phase(tab)[newcol] = _measured_generator_phase(t, kop, 2)
@@ -700,7 +701,7 @@ end
                                                op::_BitOperand)
     ws = tab.word_workspace
     _gm_bit_pack_operand!(ws, op, tab.n)
-    return _gm_bit_first(_stab(tab, L), op, ws, 1, tab.m) == 0
+    return _gm_bit_first(tab, _stab(tab, L), op, ws, 1, tab.m) == 0
 end
 @inline _bit_commutes_with_generators(tab::_BitTableau, L::QuditMajor, op::_BitOperand) =
     _qm_bit_mask!(tab.word_workspace, _stab(tab, L), op, tab.m) == 0

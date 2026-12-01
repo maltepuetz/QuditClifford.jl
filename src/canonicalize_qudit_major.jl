@@ -180,9 +180,11 @@ end
 # The kernel on the blocks of `tab`, with its workspaces; then the x·z cache.
 function _canonicalize_qm!(b::_QMBlock, phase::AbstractVector{Int}, db, dual,
                            tab::AbstractTableau, div::Int)
+    _full_support!(tab)
     _canonicalize_qm!(b, phase, db, dual, tab.m, tab.d, tab.storephase, tab.inversemod,
                       tab.coeff_workspace, tab.c_workspace, tab.pivcol_of_row, div)
     _qm_xdotz_cache!(tab.xdotz_cache, b, tab.m, tab.d)
+    _read_support!(tab, b, tab.m)
     tab.iscanonical = true
     return nothing
 end

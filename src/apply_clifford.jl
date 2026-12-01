@@ -777,7 +777,9 @@ function _apply_prepared!(tab::AbstractTableau, prep::AbstractPreparedClifford)
         "PreparedClifford for this tableau before applying it."))
     length(prep.targets) == 0 && return tab
     _validate_clifford_targets(prep, tab.n)
-    return _apply_columns!(tab, prep, _layout_marker(tab))
+    L = _layout_marker(tab)
+    _before_gate!(tab, L, prep.targets)
+    return _apply_columns!(tab, prep, L)
 end
 
 # The column loop of `_apply_prepared!`, for a `prep` already checked against

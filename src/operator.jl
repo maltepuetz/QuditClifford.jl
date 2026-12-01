@@ -538,6 +538,7 @@ end
     if tab.storephase
         _phase(tab)[i] = mod(op.phase, phase_modulus(d))
     end
+    _set_support!(tab, i, _operand_bounds(tab, op))
     nothing
 end
 @inline function set_operator!(tab::AbstractTableau, L::TableauLayout, i::Int, op::DoublePauli)
@@ -551,6 +552,7 @@ end
     if tab.storephase
         _phase(tab)[i] = mod(op.phase, phase_modulus(d))
     end
+    _set_support!(tab, i, _operand_bounds(tab, op))
     nothing
 end
 @inline function set_operator!(tab::AbstractTableau, L::TableauLayout, i::Int, op::TriplePauli)
@@ -566,6 +568,7 @@ end
     if tab.storephase
         _phase(tab)[i] = mod(op.phase, phase_modulus(d))
     end
+    _set_support!(tab, i, _operand_bounds(tab, op))
     nothing
 end
 @inline function set_operator!(tab::AbstractTableau, L::TableauLayout, i::Int, op::NPauli{D}) where D
@@ -581,6 +584,7 @@ end
     if tab.storephase
         _phase(tab)[i] = mod(op.phase, phase_modulus(d))
     end
+    _set_support!(tab, i, _operand_bounds(tab, op))
     nothing
 end
 @inline function set_operator!(tab::AbstractTableau, L::TableauLayout, i::Int, op::AbstractVector{<:Integer})
@@ -605,6 +609,7 @@ end
     elseif tab.storephase
         _phase(tab)[i] = 0
     end
+    _set_support!(tab, i, _operand_bounds(tab, op))
     nothing
 end
 
@@ -621,6 +626,7 @@ end
     elseif tab.storephase
         _phase(tab)[i] = 0
     end
+    _set_support!(tab, i, _operand_bounds(tab, op))
     nothing
 end
 
@@ -631,6 +637,7 @@ end
     if tab.storephase
         _phase(tab)[i] = mod(op.phase, phase_modulus(tab.d))
     end
+    _set_support!(tab, i, _operand_bounds(tab, op))
     nothing
 end
 
@@ -670,6 +677,7 @@ end
     if tab.storephase
         _phase(tab)[i] = mod(op.phase, phase_modulus(d))
     end
+    _set_support!(tab, i, _operand_bounds(tab, op))
     nothing
 end
 

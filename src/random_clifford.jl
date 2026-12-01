@@ -443,6 +443,10 @@ function _commit_random_state!(tab::AbstractTableau, L::TableauLayout, G::Matrix
         end
         tab.storephase && (phase[j] = α[j])
     end
+    _read_support!(tab, stab, m)
+    for j in (m+1):tab.n
+        tab.support_lo[j], tab.support_hi[j] = tab.n+1, 0
+    end
     _write_random_duals!(tab, L, G, m, β)
     tab.m = m
     tab.iscanonical = false

@@ -224,3 +224,16 @@ end
 
 @noinline _apply_columns!(tab::_BitTableau, prep::PreparedClifford{K,S},
                           L::GeneratorMajor) where {K,S} = _bit_apply!(tab, L, _bit_prep(prep))
+
+function _gate_support!(tab, b::_QMBits, targets)
+    lo, hi = extrema(targets)
+    @inbounds for w in 1:_nwords(tab.m)
+        hits = zero(UInt64)
+        for q in targets
+            hits |= b.x[w, q] | b.z[w, q]
+        end
+        w == _nwords(tab.m) && (hits &= _tail_mask(tab.m))
+        _include_word_support!(tab, w, hits, lo, hi)
+    end
+    return
+end
