@@ -91,9 +91,7 @@ its hash.
 ```jldoctest
 julia> a = StabilizerTableau(3, 4; state = :ghz);
 
-julia> b = copy(a);
-
-julia> canonicalize!(b)
+julia> b = canonicalize!(copy(a));
 
 julia> a == b                                         # same state, possibly another basis
 true

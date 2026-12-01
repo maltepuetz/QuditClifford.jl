@@ -136,7 +136,7 @@ with `==`.
 ```jldoctest copy-compare
 julia> a = StabilizerTableau(3, 4; state = :ghz);
 
-julia> b = copy(a); canonicalize!(b);
+julia> b = canonicalize!(copy(a));
 
 julia> a == b, a == DestabilizerTableau(3, 4; state = :ghz)
 (true, true)

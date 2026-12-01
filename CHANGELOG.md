@@ -10,6 +10,9 @@ dependency bump — carries the `skip-changelog` label instead.
 
 ### Changed
 
+- **Breaking:** `canonicalize!(tab)` now returns the input tableau. Calls that
+  use the previous `nothing` result need updating. To canonicalize a copy, use
+  `canonicalize!(copy(tab))`.
 - `random_state!` keeps its `2n × 2n` scratch matrix in one byte per entry
   for `d ≤ 251` and two for `d ≤ 65521` instead of `sizeof(Int)`, whatever
   the tableau's element type: 64 MiB instead of 512 MiB at `n = 4096`. It
