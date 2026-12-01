@@ -17,8 +17,8 @@ dependency bump — carries the `skip-changelog` label instead.
 ### Performance
 
 - At 4,096 sites, a step of 8,192 local `measure!` calls on the open Ising
-  chain took below 1 ms with a qudit-major packed-qubit `StabilizerTableau`
-  and phases off, down from about 60 ms (Julia 1.13.4, Intel Core i7-13700).
+  chain took 0.77 ms with a qudit-major packed-qubit `StabilizerTableau`
+  and phases off, down from 55.4 ms (Julia 1.13.4, Intel Core i7-13700).
 
 ### Changed
 

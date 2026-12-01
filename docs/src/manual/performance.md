@@ -167,3 +167,18 @@ tightens just one column, the next gate needs to check only that column.
 bounds. A periodic bond across the ends of a register spans the full linear
 interval. Use [`stabilizer_endpoints`](@ref) for exact endpoints in the
 current basis.
+
+At 4,096 sites, one circuit step consisted of 8,192 public `measure!` calls
+on a pure `StabilizerTableau` with phases off. The table shows median ms/step
+on one Intel Core i7-13700 core with Julia 1.13.4. Each revision ran three
+times from the same equilibrated checkpoint with live event and outcome draws.
+
+| Circuit | Storage | Qudit-major, base → bounded | Generator-major, base → bounded |
+|:--------|:--------|----------------------------:|--------------------------------:|
+| Open Ising, d=2 | `Bits` | 55.4 → 0.77 (71.6×) | 53.4 → 25.61 (2.1×) |
+| Periodic Majorana, d=2 | `Bits` | 72.3 → 2.07 (35.0×) | 95.4 → 62.41 (1.5×) |
+| Open Ising, d=3 | `UInt8` | 377.5 → 11.22 (33.6×) | 517.8 → 19.36 (26.7×) |
+
+Wide generators and interleaved gates change the cost. For example, on a
+2,048-site packed qudit-major tableau prepared with a depth-two brickwork
+circuit, two SUM gates and one measurement took 1.26 µs, up from 1.03 µs.
