@@ -96,24 +96,10 @@ function _dephase_generic!(tab::AbstractTableau, L::TableauLayout, op::AbstractP
     opc = _commutation_operand!(tab, op)
 
     stab = _stab(tab, L)
-    pivot = 0
-    pu = _PivotUpdate(0, false, 0, 0, 0, 0)
-    for i in 1:m
-        _may_hit(tab, i, opc) || continue
-        c = mod(commutation_col(stab, i, opc), d)
-        c == 0 && continue
-        if pivot == 0
-            # Later noncommuting generators absorb this pivot before it is dropped.
-            pu = _prepare_pivot_update(tab, L, i, c)
-            pivot = i
-        else
-            a = mod(c * pu.ninv, d)
-            _include_support!(tab, i, tab.zacc_workspace[1], tab.zacc_workspace[pu.nsupp])
-            _absorb_pivot_power!(tab, L, i, a, pu)
-        end
-    end
-
+    pivot, c = _next_anticommuting(tab, stab, opc, 1, m, d)
     pivot == 0 && return tab
+    pu = _prepare_pivot_update(tab, L, pivot, c)
+    _update_anticommuting_receivers!(tab, L, stab, opc, pivot, m, pu)
     _drop_generator!(tab, L, pivot)
     tab.iscanonical = false
     return tab

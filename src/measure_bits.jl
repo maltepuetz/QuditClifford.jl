@@ -173,8 +173,9 @@ end
 
 # The first generator in `lo:m` that anticommutes with the operand, or 0.
 @inline function _gm_bit_first(tab, b::_GMBits, op::_BitOperand, ws::Matrix{UInt64}, lo::Int, m::Int)
+    full = tab.support_gate_state == _BoundsFull
     for j in lo:m
-        _may_hit(tab, j, op) && _gm_bit_comm(b, j, op, ws) != 0 && return j
+        (full || _may_hit(tab, j, op)) && _gm_bit_comm(b, j, op, ws) != 0 && return j
     end
     return 0
 end
@@ -198,15 +199,16 @@ function _gm_bit_absorb!(tab, b::_GMBits, P::Union{Nothing, Matrix{UInt64}},
         xzp ⊻= px & pz
         occupied = px | pz
         if occupied != 0
-            lo = min(lo,(w - 1) * _WORD_BITS + trailing_zeros(occupied) + 1)
+            lo = min(lo, (w - 1) * _WORD_BITS + trailing_zeros(occupied) + 1)
             hi = w * _WORD_BITS - leading_zeros(occupied)
         end
     end
     xzp = (count_ones(xzp) % UInt64) & UInt64(1)
     kl = (kws % UInt64) & UInt64(1)
     kh = ((kws >> 1) % UInt64) & UInt64(1)
+    full = tab.support_gate_state == _BoundsFull
     for i in (pivot + 1):m
-        _may_hit(tab, i, op) || continue
+        full || _may_hit(tab, i, op) || continue
         _gm_bit_comm(b, i, op, ws) == 0 && continue
         _include_support!(tab, i, lo, hi)
         cb = UInt64(0)

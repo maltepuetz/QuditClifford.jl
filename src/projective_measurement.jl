@@ -667,6 +667,34 @@ _measure!(rng::Random.AbstractRNG, tab::AbstractTableau, L::TableauLayout, op::A
           outcome::Union{Int,Nothing}, phase_policy::Int) =
     _measure_generic!(rng, tab, L, op, outcome, phase_policy)
 
+# Keep the commutator scan separate from the pivot update. In the generator-major
+# loop most candidates miss; carrying the pivot workspace and phase state
+# through each of those iterations costs more than the interval test itself.
+@noinline function _next_anticommuting(tab, stab, op, start, m, d)
+    full = tab.support_gate_state == _BoundsFull
+    for j in start:m
+        full || _may_hit(tab, j, op) || continue
+        raw = commutation_col(stab, j, op)
+        iszero(raw) && continue
+        c = mod(raw, d)
+        iszero(c) || return j, c
+    end
+    return 0, 0
+end
+
+# Every later generator with a nonzero commutator absorbs the old pivot.
+function _update_anticommuting_receivers!(tab, L, stab, opc, pivot, m, pu)
+    d = tab.d
+    lo, hi = tab.zacc_workspace[1], tab.zacc_workspace[pu.nsupp]
+    i, c = _next_anticommuting(tab, stab, opc, pivot + 1, m, d)
+    while i != 0
+        _include_support!(tab, i, lo, hi)
+        _absorb_pivot_power!(tab, L, i, mod(c * pu.ninv, d), pu)
+        i, c = _next_anticommuting(tab, stab, opc, i + 1, m, d)
+    end
+    return nothing
+end
+
 # The per-generator `measure!`, for every layout of unpacked storage. A packed
 # tableau has its own `_measure!` methods; of this function only the commuting
 # branch (`_measure_commuting!`) runs on packed storage, through the leaves.
@@ -676,80 +704,22 @@ function _measure_generic!(rng::Random.AbstractRNG, tab::AbstractTableau, L::Tab
     d = tab.d
     m = tab.m
 
-    # Outcome of a random branch, drawn on reaching one.
-    t = 0
-
-    comm0 = 0  # commutation with the first non-commuting generator
-    pivot = 0
-    pu = _PivotUpdate(0, false, 0, 0, 0, 0)
-
-    # Dot products with unreduced exponents can overflow. A dense operand lives
-    # in res_workspace, which nothing in this loop writes; the commuting branch
-    # below overwrites it from `op` again.
     opc = _commutation_operand!(tab, op)
     stab = _stab(tab, L)
+    pivot, comm0 = _next_anticommuting(tab, stab, opc, 1, m, d)
+    pivot == 0 && return _measure_commuting!(rng, tab, L, op, kop, outcome)
 
-    for i in 1:m
-
-        # commutator of generator i with the operator; most generators of a
-        # local state miss the operator's support entirely, and a zero dot
-        # needs no reduction
-        _may_hit(tab, i, opc) || continue
-        craw = commutation_col(stab, i, opc)
-        craw == 0 && continue
-        commutator = mod(craw, d)
-
-        ### case a: if they commute we continue
-        commutator == 0 && continue
-
-        ### case b:
-        # If the current generator is the first one that does not commute, we replace it
-        # by the measured operator (with phase chosen to match the sampled outcome).
-        # Else we multiply the generator with the generator that we replaced to some power.
-        # The power is chosen, such that the new generator commutes with the operator.
-        if comm0 == 0 # first non-commuting generator becomes pivot
-            # The outcome is random; draw it before anything in tab changes.
-            t = _random_outcome(rng, outcome, d)
-
-            # store generator i in workspace, with everything the later
-            # generators need from it, and then replace it by the operator
-            pu = _prepare_pivot_update(tab, L, i, commutator)
-
-            # replace generator i by op (phase-aware if storephase=true)
-            _replace_measured_pivot!(tab, L, i, op, opc, pu.nsupp)
-
-            # IMPORTANT for mixed-state measurement:
-            # we override the phase so that the new generator stabilizes the post-measurement state,
-            # dependent on the sampled outcome, and the phase of the input operator.
-            if tab.storephase
-                _phase(tab)[i] = _measured_generator_phase(t, kop, d)
-            end
-
-            comm0 = commutator
-            pivot = i
-            _on_noncommuting_col_updated!(tab, L, i)
-        else
-            # multiply generator i by the (generator that we replaced)^(a)
-            # where a = mod(-commutator * invmod(comm0, d), d)
-            # this ensures that the new generator commutes with the operator;
-            # the update also keeps xdotz_cache[i] current.
-            a = mod(commutator * pu.ninv, d)
-            _include_support!(tab, i, tab.zacc_workspace[1], tab.zacc_workspace[pu.nsupp])
-            _absorb_pivot_power!(tab, L, i, a, pu)
-        end
+    t = _random_outcome(rng, outcome, d)
+    pu = _prepare_pivot_update(tab, L, pivot, comm0)
+    _replace_measured_pivot!(tab, L, pivot, op, opc, pu.nsupp)
+    if tab.storephase
+        _phase(tab)[pivot] = _measured_generator_phase(t, kop, d)
     end
-
-    ######################################################
-    # If comm0 != 0, we were in the noncommuting branch. #
-    # Measurement was random, tableau has been updated,  #
-    # and `t` is the returned measurement result.        #
-    ######################################################
-    if comm0 != 0
-        _after_noncommuting_measurement!(tab, L, pivot, comm0, m, pu)
-        tab.iscanonical = false
-        return t
-    end
-    return _measure_commuting!(rng, tab, L, op, kop, outcome)
+    _on_noncommuting_col_updated!(tab, L, pivot)
+    _update_anticommuting_receivers!(tab, L, stab, opc, pivot, m, pu)
+    _after_noncommuting_measurement!(tab, L, pivot, comm0, m, pu)
+    tab.iscanonical = false
+    return t
 end
 
 # The outcome fixed by the state for an in-span operator with reduced phase
