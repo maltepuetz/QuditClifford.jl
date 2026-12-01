@@ -227,15 +227,38 @@ end
 @inline function _absorb_pivot_scalars!(tab::AbstractTableau, col::Int, a::Int, cb::Int,
                                         cz::Int, pu::_PivotUpdate)
     d = tab.d
+    if d == 2
+        # Callers skip zero multipliers, so a is 1 over GF(2).
+        if tab.storephase
+            phase = _phase(tab)
+            phase[col] = (phase[col] + pu.kws + 2cb) & 3
+        end
+        if tab isa DestabilizerTableau
+            cache = tab.xdotz_cache
+            cache[col] = (cache[col] + cb + cz + pu.xzws) & 1
+        end
+        return nothing
+    end
+    # a, cb, kws and the pivot dot are residues; cz can be an unreduced
+    # accumulated dot. After reducing cz, the polynomials below are bounded
+    # by d^3 + 2d^2 + d, which fits in Int at this cutoff on either word size.
+    if d <= (1 << (Sys.WORD_SIZE ÷ 3 - 1))
+        if tab.storephase
+            phase = _phase(tab)
+            phase[col] = mod(phase[col] + a * (pu.kws + cb) +
+                             ((a * (a - 1)) >> 1) * pu.xzws, d)
+        end
+        if tab isa DestabilizerTableau
+            z = cz < d ? cz : mod(cz, d)
+            cache = tab.xdotz_cache
+            cache[col] = mod(cache[col] + a * (cb + z + a * pu.xzws), d)
+        end
+        return nothing
+    end
     if tab.storephase
         phase = _phase(tab)
-        if d == 2
-            # a == 1; the cross term enters i^k as 2·(x_p·z_col).
-            phase[col] = mod(phase[col] + pu.kws + 2 * cb, 4)
-        else
-            k_power = mod(a * pu.kws + binom2_mod_oddprime(a, d, pu.inv2) * pu.xzws, d)
-            phase[col] = mod(phase[col] + k_power + mod(a * cb, d), d)
-        end
+        k_power = mod(a * pu.kws + binom2_mod_oddprime(a, d, pu.inv2) * pu.xzws, d)
+        phase[col] = mod(phase[col] + k_power + mod(a * cb, d), d)
     end
     # Only a DestabilizerTableau keeps `xdotz_cache` valid, so only it patches it.
     if tab isa DestabilizerTableau
@@ -335,6 +358,20 @@ end
 @inline _on_noncommuting_col_updated!(tab::AbstractTableau, ::TableauLayout, _col::Int) = nothing
 @inline _on_noncommuting_col_updated!(tab::DestabilizerTableau, L::TableauLayout, col::Int) =
     _update_xdotz_cache!(tab, L, col)
+
+@inline _on_noncommuting_col_updated!(tab, L, col, op) =
+    _on_noncommuting_col_updated!(tab, L, col)
+
+# The replacement column is the normalized operand. Its cached x·z is a
+# local dot for a sparse operand, even when the tableau has many sites.
+@inline function _on_noncommuting_col_updated!(tab::DestabilizerTableau, L, col, op::NPauli)
+    xz = 0
+    @inbounds for i in eachindex(op.qudits)
+        xz += op.xs[i] * op.zs[i]
+    end
+    tab.xdotz_cache[col] = mod(xz, tab.d)
+    return nothing
+end
 
 @inline function _after_noncommuting_measurement!(
     tab::AbstractTableau,
@@ -597,12 +634,13 @@ julia> measure!(ghz, DoublePauli(1, 0, 1, 2, 0, 2))           # Z₁ Z₂², fix
   as it was. This costs `O(km)` for a sparse Pauli on `k` qudits, or `O(nm)` for a
   dense Pauli. Otherwise a commuting `op` needs its decomposition over the generators.
   A [`DestabilizerTableau`](@ref) reads it off its dual basis in `O(km)`. A canonical
-  `StabilizerTableau` reads it off its pivot rows in `O(n)`; one that is not canonical
-  solves for it by elimination on a copy of its generators, one bit per entry for
-  `d=2` and one entry of its storage element type otherwise, at up to `O(nm²)`
-  operations on those. Neither changes the
-  generator basis or `iscanonical`: a fixed outcome leaves the tableau as it was, and
-  an appended generator goes after the existing ones. Prefer a `DestabilizerTableau`
+  `StabilizerTableau` reads it off its pivot rows in `O(n)`. A noncanonical
+  stabilizer tableau first tries a local solve for a sparse operand on at most
+  eight sites. It verifies the combination on those sites and the absence of
+  support elsewhere. If the local solve is inconclusive, elimination on a copy
+  of the generators costs up to `O(nm²)` operations, using packed bits for
+  `d=2` and storage elements otherwise. A fixed outcome preserves the basis and
+  `iscanonical`. An appended generator goes after the existing ones. Prefer a `DestabilizerTableau`
   for measurement-heavy circuits with phases, and call [`canonicalize!`](@ref) first
   when measuring many commuting operators on a `StabilizerTableau` whose generators
   do not change in between.
@@ -715,7 +753,7 @@ function _measure_generic!(rng::Random.AbstractRNG, tab::AbstractTableau, L::Tab
     if tab.storephase
         _phase(tab)[pivot] = _measured_generator_phase(t, kop, d)
     end
-    _on_noncommuting_col_updated!(tab, L, pivot)
+    _on_noncommuting_col_updated!(tab, L, pivot, opc)
     _update_anticommuting_receivers!(tab, L, stab, opc, pivot, m, pu)
     _after_noncommuting_measurement!(tab, L, pivot, comm0, m, pu)
     tab.iscanonical = false
@@ -739,7 +777,8 @@ end
 end
 
 # The branch of `measure!` for an `op` that commutes with every generator,
-# with `kop` the reduced phase exponent of `op`. It overwrites res_workspace.
+# with `kop` the reduced phase exponent of `op`. A full solve leaves its residual
+# in res_workspace for the destabilizer append hook.
 function _measure_commuting!(rng::Random.AbstractRNG, tab::AbstractTableau, L::TableauLayout,
                              op::AbstractPauli, kop::Int, outcome::Union{Int,Nothing})
     d = tab.d
@@ -758,8 +797,12 @@ function _measure_commuting!(rng::Random.AbstractRNG, tab::AbstractTableau, L::T
 
     # check whether op is in the stabilizer span and set coeffs in c_workspace;
     # the generator basis stays as it is
-    _span_coeffs_keep_basis!(tab, L, op)
-    in_span = _in_span_from_coeffs!(tab, L, op)
+    in_span = if tab isa StabilizerTableau && !tab.iscanonical && _local_span_coeffs!(tab, L, op)
+        true
+    else
+        _span_coeffs_keep_basis!(tab, L, op)
+        _in_span_from_coeffs!(tab, L, op)
+    end
     res = tab.res_workspace
 
     if in_span

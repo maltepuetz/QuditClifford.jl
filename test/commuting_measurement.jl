@@ -303,6 +303,98 @@ end
     end
 end
 
+cmref_support(S, n, j) = [q for q in 1:n if S[q, j] != 0 || S[n + q, j] != 0]
+
+# A sparse operand from the exponent vector `xz` on its support, as an NPauli,
+# or `nothing` if that has more than `kmax` sites.
+function cmref_sparse(xz, n, kmax; phase = 0)
+    sites = [q for q in 1:n if xz[q] != 0 || xz[n + q] != 0]
+    (isempty(sites) || length(sites) > kmax) && return nothing
+    return NPauli(Tuple(sites), Tuple(xz[sites]), Tuple(xz[n .+ sites]), phase)
+end
+
+@testset "Local span solve on the operand's sites" begin
+    # A non-canonical StabilizerTableau tries the generators supported inside
+    # the operand's sites S before the full solve. It succeeds exactly when the
+    # operand is in the span and every generator of its (unique) decomposition
+    # lies inside S, and then its coefficients are the dual pairings; otherwise
+    # it declines and the full solve finds them.
+    for d in (2, 3, 131, 257), (E, layout) in ((nothing, :generator), (nothing, :qudit),
+                                                (:bits, :generator), (:bits, :qudit))
+        E === :bits && d != 2 && continue
+        kw = E === :bits ? (eltype = QuditClifford.Bits, layout = layout) : (layout = layout,)
+        n = 12
+        counts = Dict(true => 0, false => 0)
+        for seed in 1:4
+            rng = Xoshiro(100d + 10seed + (layout === :qudit) + 2 * (E === :bits))
+            D = DestabilizerTableau(d, n; state = :Z)
+            # Z₁ now needs the product of two generators with site-2 support.
+            # This guarantees an in-span fallback on every Julia RNG version.
+            apply!(D, SUM(2, 1))
+            # Sites 3:4 keep their local Z generators.
+            for _ in 1:30
+                q = rand(rng, 5:11)
+                apply!(D, random_clifford(rng, d, [q, q + 1]))
+                rand(rng) < 0.2 && measure!(rng, D, SinglePauli(rand(rng, 5:12), 0, 1))
+            end
+            SD = stabilizer_matrix(D)
+            S = StabilizerTableau(d, copy(SD); m = n, check = false, kw...)
+            S.iscanonical = false
+            L = CM._layout_marker(S)
+            ops = Any[SinglePauli(1, 0, 1), SinglePauli(2, 0, 1, 3), SinglePauli(3, 0, d - 1),
+                      DoublePauli(1, 0, 1, 4, 0, d == 2 ? 1 : 2),
+                      NPauli((1, 2, 3), (0, 0, 0), (0, 0, 0), 1),
+                      NPauli((4, 1, 3, 2), (0, 0, 0, 0), (1, 1, 1, 1)),
+                      [SinglePauli(q, 0, 1) for q in 5:n]...]
+            # Products of a few generators, on their support.
+            for _ in 1:40
+                xz = zeros(Int, 2n)
+                for j in randperm(rng, n)[1:rand(rng, 1:3)]
+                    xz .= mod.(xz .+ rand(rng, 1:(d - 1)) .* SD[1:(2n), j], d)
+                end
+                op = cmref_sparse(xz, n, CM._LOCAL_SPAN_MAX_WEIGHT; phase = rand(rng, 0:3))
+                op === nothing || push!(ops, op)
+            end
+            for op in ops
+                CM._commutes_with_generators(S, L, op) || continue
+                CM.coeffs_from_generators!(D, CM._layout_marker(D), op)
+                c = D.c_workspace[1:n]
+                in_span = CM._in_span_from_coeffs!(D, CM._layout_marker(D), op)
+                sites = collect(CM._few_qudit_pauli_data(op)[1])
+                expected = in_span && all(j -> c[j] == 0 || cmref_support(SD, n, j) ⊆ sites, 1:n)
+                @test CM._local_span_coeffs!(S, L, op) == expected
+                counts[expected] += 1
+                expected && @test S.c_workspace[1:n] == c
+                CM._span_coeffs_keep_basis!(S, L, op)
+                @test S.c_workspace[1:n] == c
+                @test !S.iscanonical
+                @test stabilizer_matrix(S) == SD
+                # The fixed outcome agrees with the destabilizer tableau's.
+                @test measure!(copy(S), op; phase_policy = 1) == measure!(copy(D), op; phase_policy = 1)
+            end
+            # The initial SUM makes Z₁ a two-generator product even though
+            # the observable is local. It must take the full solve.
+            z1 = SinglePauli(1, 0, 1)
+            @test !CM._local_span_coeffs!(S, L, z1)
+            CM._span_coeffs_keep_basis!(S, L, z1)
+            @test count(!iszero, S.c_workspace[1:n]) == 2
+            @test CM._in_span_from_coeffs!(S, L, z1)
+            # Too many sites for the local solve.
+            big = NPauli(Tuple(1:9), ntuple(_ -> 0, 9), ntuple(_ -> 0, 9))
+            @test !CM._local_span_coeffs!(S, L, big)
+            # A mixed state without generator 1: Z on its site is outside the span.
+            M = StabilizerTableau(d, SD[:, 2:n]; m = n - 1, check = false, kw...)
+            M.iscanonical = false
+            op = SinglePauli(1, 0, 1)
+            @test !CM._local_span_coeffs!(M, CM._layout_marker(M), op)
+            @test measure!(M, op; outcome = 0) == 0
+            @test M.m == n
+        end
+        @test counts[true] > 0
+        @test counts[false] > 0
+    end
+end
+
 @testset "GF(2) back-substitution packs coefficients into Int32 or Int64" begin
     # generator_workspace holds Int, which is Int32 on 32-bit hosts: the packed
     # coefficient words must survive being split into two entries.
@@ -447,5 +539,57 @@ end
         end
         @test cmref_allocs(rng, mixed, SinglePauli(n, 0, 1)) == 0
         @test cmref_allocs(rng, mixed, DoublePauli(n - 1, 1, 0, n, 1, 0)) == 0
+    end
+end
+
+@testset "Empty-support and dense commuting measurements" begin
+    for layout in (:generator, :qudit), (d, E) in ((2, UInt8), (2, Bits), (3, UInt8))
+        tab = StabilizerTableau(d, 4; state=:Z, layout, eltype=E)
+        rng = Xoshiro(42)
+        measure!(rng, tab, SinglePauli(1, 1, 0); outcome=1)
+        @test !tab.iscanonical
+        before = stabilizer_matrix(tab)
+
+        # The dense representation of X₁ needs the full coefficient solve.
+        dense_x = GeneralPauli([1, 0, 0, 0, 0, 0, 0, 0], 0)
+        @test !CM._local_span_coeffs!(tab, CM._layout_marker(tab), dense_x)
+        @test measure!(rng, tab, dense_x) == 1
+
+        # A scalar identity has no generator factors, even with stale coefficients.
+        fill!(tab.c_workspace, 1)
+        scalar = NPauli((), (), (), d == 2 ? 2 : 1)
+        @test measure!(rng, tab, scalar) == 1
+        @test all(iszero, tab.c_workspace)
+        @test stabilizer_matrix(tab) == before && !tab.iscanonical
+        @test rand(rng, UInt64) == rand(Xoshiro(42), UInt64)
+    end
+end
+
+@testset "Commuting fallback with cancelling off-site support" begin
+    for layout in (:generator, :qudit), E in (UInt8, Bits)
+        # Z₁Z₃ and Z₂Z₃ multiply to Z₁Z₂. Neither generator lies inside {1, 2}.
+        raw = zeros(Int, 17, 2)
+        raw[9, 1] = raw[10, 2] = raw[11, 1] = raw[11, 2] = 1
+        raw[17, 1] = 2
+        tab = StabilizerTableau(2, raw; m=2, eltype=E, layout, check=false)
+        tab.iscanonical = false
+        op = DoublePauli(1, 0, 1, 2, 0, 1)
+        @test !CM._local_span_coeffs!(tab, CM._layout_marker(tab), op)
+        rng = Xoshiro(42)
+        before = stabilizer_matrix(tab)
+        @test measure!(rng, tab, op) == 1
+        @test stabilizer_matrix(tab) == before && !tab.iscanonical && tab.m == 2
+        @test rand(rng, UInt64) == rand(Xoshiro(42), UInt64)
+
+        # Raw dependent generators can fill capacity without spanning Z₂.
+        raw = zeros(Int, 17, 8)
+        raw[9, :] .= 1
+        tab = StabilizerTableau(2, raw; m=8, eltype=E, layout, check=false)
+        tab.iscanonical = false
+        rng = Xoshiro(123)
+        before = stabilizer_matrix(tab)
+        @test_throws ArgumentError measure!(rng, tab, SinglePauli(2, 0, 1))
+        @test stabilizer_matrix(tab) == before && !tab.iscanonical && tab.m == 8
+        @test rand(rng, UInt64) == rand(Xoshiro(123), UInt64)
     end
 end

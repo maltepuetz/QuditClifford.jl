@@ -138,7 +138,7 @@ function _measure_qm!(rng::Random.AbstractRNG, tab::AbstractTableau, L::QuditMaj
     if tab.storephase
         _phase(tab)[pivot] = _measured_generator_phase(t, kop, d)
     end
-    _on_noncommuting_col_updated!(tab, L, pivot)
+    _on_noncommuting_col_updated!(tab, L, pivot, opc)
 
     _qm_absorb_pivot!(tab, L, pivot, pu, div)
 

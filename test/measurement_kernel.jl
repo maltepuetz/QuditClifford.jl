@@ -565,3 +565,27 @@ end
         end
     end
 end
+
+@testset "Pivot phases and cached dot products at the native reduction cutoff" begin
+    cutoff = 1 << (Sys.WORD_SIZE ÷ 3 - 1)
+    # Adjacent primes straddle the small-d polynomial on both native word sizes.
+    near = cutoff == 512 ? (509, 521) : (1_048_573, 1_048_583)
+    for d in (2, 3, 31, near...), T in (StabilizerTableau, DestabilizerTableau),
+        phases in (false, true)
+        tab = T(d, 2; storephase=phases, eltype=Int, inversemod=MK.JustInTimeInvMod())
+        p = MK.phase_modulus(d)
+        pivot = MK._PivotUpdate(1, true, 1, p - 1, d - 1, d == 2 ? 0 : invmod(2, d))
+        for a in (1, d - 1), cz in (0, d - 1, typemax(Int) - 1)
+            phases && (tab.phase[1] = p - 1)
+            tab.xdotz_cache[1] = d - 1
+            MK._absorb_pivot_scalars!(tab, 1, a, d - 1, cz, pivot)
+            power = big(a)
+            if phases
+                cross = binomial(power, 2) * (d - 1) + power * (d - 1)
+                @test tab.phase[1] == mod((p - 1) * (1 + power) + (d == 2 ? 2 : 1) * cross, p)
+            end
+            cache = big(d - 1) + power * (d - 1 + big(cz) + power * (d - 1))
+            @test tab.xdotz_cache[1] == (T === DestabilizerTableau ? mod(cache, d) : d - 1)
+        end
+    end
+end

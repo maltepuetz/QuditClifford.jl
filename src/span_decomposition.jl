@@ -638,3 +638,169 @@ function _span_coeffs_keep_basis!(tab::StabilizerTableau, L::TableauLayout, op)
     end
     return cvec
 end
+
+#############################################################
+# Local coefficient solve                                   #
+#############################################################
+#
+# A sparse operand on the sites S often lies in the span of the few generators
+# supported inside S: in a monitored circuit a fixed outcome usually repeats a
+# measurement whose generator no gate has touched since, so the operand is a
+# power of one generator. `_local_span_coeffs!` looks for exactly that
+# decomposition before `_span_coeffs_keep_basis!` eliminates the whole
+# generator matrix:
+#
+#   1. the candidates, the generators nonzero somewhere on S, into
+#      zacc_workspace (`O(|S| m)` entries read);
+#   2. a sweep over the sites outside S, outward from S, that drops every
+#      candidate nonzero there: a generator that reaches beyond S usually
+#      leaves it right next to it, and only the survivors are read on every
+#      site. The survivors are the generators supported inside S;
+#   3. the system restricted to S, solved by `_solve_generator_rows!` on the
+#      rank workspace with |S| sites and the survivors as generators;
+#   4. the check that the solution reproduces the operand on S. The survivors
+#      vanish outside S, so it then equals the operand everywhere.
+#
+# Independent generators give a unique decomposition, so a solution that passes
+# step 4 is the one the full solve would find, and any failure (the operand is
+# outside the span, or needs a generator that leaves S) returns `false` for the
+# full solve to run. Writes c_workspace, res_workspace, zacc_workspace,
+# generator_workspace and the rank workspace of `d`.
+
+# Operands of more sites take the full solve.
+const _LOCAL_SPAN_MAX_WEIGHT = 8
+
+@inline _local_span_coeffs!(::StabilizerTableau, ::TableauLayout, ::AbstractPauli) = false
+
+@inline function _site_in(qudits::NTuple{K,Int}, q::Int) where {K}
+    @inbounds for s in 1:K
+        qudits[s] == q && return true
+    end
+    return false
+end
+
+# Whether generator `j` of `b` is nonzero on qudit `q`.
+@inline _gen_touches(b::_AnyBlock, q::Int, j::Int) = (_xget(b, q, j) | _zget(b, q, j)) != 0
+
+# Drop the candidates `cand[1:nc]` that are nonzero on qudit `q`; returns the
+# new count. Order is not kept.
+@inline function _drop_touching!(cand::Vector{Int}, nc::Int, b::_AnyBlock, q::Int)
+    i = 1
+    @inbounds while i <= nc
+        if _gen_touches(b, q, cand[i])
+            cand[i] = cand[nc]
+            nc -= 1
+        else
+            i += 1
+        end
+    end
+    return nc
+end
+
+function _local_span_coeffs!(tab::StabilizerTableau, L::TableauLayout,
+                             op::_BuiltinFewQuditPauli)
+    qudits, xs, zs, _ = _few_qudit_pauli_data(op)
+    k = length(qudits)
+    n = tab.n
+    m = tab.m
+    d = tab.d
+    if k == 0
+        fill!(tab.c_workspace, 0)
+        return true
+    end
+    # The small system keeps its right-hand side and solution in res_workspace
+    # (2k + nc <= 3k entries) and needs at most k survivors (below).
+    (k <= _LOCAL_SPAN_MAX_WEIGHT && 3k <= 2n) || return false
+    stab = _stab(tab, L)
+
+    # 1. Candidates: generators nonzero on some site of S.
+    cand = tab.zacc_workspace
+    nc = 0
+    @inbounds for j in 1:m
+        hit = false
+        for s in 1:k
+            hit |= _gen_touches(stab, qudits[s], j)
+        end
+        if hit
+            nc += 1
+            cand[nc] = j
+        end
+    end
+
+    # 2. Keep those that vanish outside S, sweeping outward from its first site.
+    q0 = @inbounds qudits[1]
+    r = 1
+    while nc > 0 && (q0 - r >= 1 || q0 + r <= n)
+        q = q0 + r
+        (q <= n && !_site_in(qudits, q)) && (nc = _drop_touching!(cand, nc, stab, q))
+        q = q0 - r
+        (q >= 1 && !_site_in(qudits, q)) && (nc = _drop_touching!(cand, nc, stab, q))
+        r += 1
+    end
+    # Commuting independent generators on k sites number at most k; more means
+    # the generators break that contract, and the full solve handles them.
+    nc <= k || return false
+
+    # 3. Solve on S: row s of the small system is the X exponent on qudits[s],
+    #    row k + s the Z exponent.
+    opv = tab.res_workspace
+    @inbounds for s in 1:k
+        opv[s] = mod(xs[s], d)
+        opv[k + s] = mod(zs[s], d)
+    end
+    csmall = view(opv, (2k + 1):(2k + nc))
+    gw = tab.generator_workspace
+    lead = view(gw, 1:nc)
+    if nc > 0
+        if d == 2
+            ws = tab.bit_workspace
+            h = size(ws, 1) >> 1
+            @inbounds for s in 1:k
+                q = qudits[s]
+                ax = zero(UInt64)
+                az = zero(UInt64)
+                for i in 1:nc
+                    ax |= (_xget(stab, q, cand[i]) % UInt64) << (i - 1)
+                    az |= (_zget(stab, q, cand[i]) % UInt64) << (i - 1)
+                end
+                ws[1, s] = ax
+                ws[h + 1, s] = az
+            end
+            # One coefficient word (nc <= 8): 8 ÷ sizeof(Int) entries of gw.
+            cw = view(gw, (nc + 1):(nc + 8 ÷ sizeof(Int)))
+            _solve_generator_rows!(ws, opv, lead, csmall, cw, k, nc)
+        else
+            ws = tab.rank_workspace
+            T = eltype(ws)
+            h = size(ws, 1) >> 1
+            @inbounds for s in 1:k, i in 1:nc
+                q = qudits[s]
+                ws[i, s] = _xget(stab, q, cand[i]) % T
+                ws[h + i, s] = _zget(stab, q, cand[i]) % T
+            end
+            _solve_generator_rows!(ws, opv, lead, csmall, k, nc, d, tab.inversemod)
+        end
+    end
+
+    # 4. The combination must equal the operand on S.
+    @inbounds for s in 1:k
+        q = qudits[s]
+        ax = 0
+        az = 0
+        for i in 1:nc
+            ci = csmall[i]
+            ax = mod(ax + ci * _xget(stab, q, cand[i]), d)
+            az = mod(az + ci * _zget(stab, q, cand[i]), d)
+        end
+        (ax == mod(xs[s], d) && az == mod(zs[s], d)) || return false
+    end
+
+    cvec = tab.c_workspace
+    @turbo for j in eachindex(cvec)
+        cvec[j] = 0
+    end
+    @inbounds for i in 1:nc
+        cvec[cand[i]] = csmall[i]
+    end
+    return true
+end
