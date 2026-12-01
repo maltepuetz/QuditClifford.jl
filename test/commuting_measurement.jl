@@ -542,6 +542,29 @@ end
     end
 end
 
+@testset "Empty-support and dense commuting measurements" begin
+    for layout in (:generator, :qudit), (d, E) in ((2, UInt8), (2, Bits), (3, UInt8))
+        tab = StabilizerTableau(d, 4; state=:Z, layout, eltype=E)
+        rng = Xoshiro(42)
+        measure!(rng, tab, SinglePauli(1, 1, 0); outcome=1)
+        @test !tab.iscanonical
+        before = stabilizer_matrix(tab)
+
+        # The dense representation of X₁ needs the full coefficient solve.
+        dense_x = GeneralPauli([1, 0, 0, 0, 0, 0, 0, 0], 0)
+        @test !CM._local_span_coeffs!(tab, CM._layout_marker(tab), dense_x)
+        @test measure!(rng, tab, dense_x) == 1
+
+        # A scalar identity has no generator factors, even with stale coefficients.
+        fill!(tab.c_workspace, 1)
+        scalar = NPauli((), (), (), d == 2 ? 2 : 1)
+        @test measure!(rng, tab, scalar) == 1
+        @test all(iszero, tab.c_workspace)
+        @test stabilizer_matrix(tab) == before && !tab.iscanonical
+        @test rand(rng, UInt64) == rand(Xoshiro(42), UInt64)
+    end
+end
+
 @testset "Commuting fallback with cancelling off-site support" begin
     for layout in (:generator, :qudit), E in (UInt8, Bits)
         # Z₁Z₃ and Z₂Z₃ multiply to Z₁Z₂. Neither generator lies inside {1, 2}.
