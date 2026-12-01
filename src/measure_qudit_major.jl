@@ -77,7 +77,6 @@ end
 # The commutators `<g_i, op>` of the generators `1:length(comm)` of `b` into
 # `comm`, and the first generator with a nonzero one (0 if none).
 function _qm_first_anticommuting!(comm::AbstractVector, b::_QMBlock, op, d::Int)
-    isempty(comm) && return 0
     _qm_commutators!(comm, b, op, d)
     @inbounds for i in eachindex(comm)
         comm[i] != 0 && return i

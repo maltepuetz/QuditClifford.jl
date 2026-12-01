@@ -228,6 +228,7 @@ end
                                         cz::Int, pu::_PivotUpdate)
     d = tab.d
     if d == 2
+        # Callers skip zero multipliers, so a is 1 over GF(2).
         if tab.storephase
             phase = _phase(tab)
             phase[col] = (phase[col] + pu.kws + 2cb) & 3
@@ -639,8 +640,7 @@ julia> measure!(ghz, DoublePauli(1, 0, 1, 2, 0, 2))           # Z₁ Z₂², fix
   support elsewhere. If the local solve is inconclusive, elimination on a copy
   of the generators costs up to `O(nm²)` operations, using packed bits for
   `d=2` and storage elements otherwise. A fixed outcome preserves the basis and
-  `iscanonical`, and
-  an appended generator goes after the existing ones. Prefer a `DestabilizerTableau`
+  `iscanonical`. An appended generator goes after the existing ones. Prefer a `DestabilizerTableau`
   for measurement-heavy circuits with phases, and call [`canonicalize!`](@ref) first
   when measuring many commuting operators on a `StabilizerTableau` whose generators
   do not change in between.
@@ -776,21 +776,9 @@ end
     return k >> 1
 end
 
-@inline function _empty_span!(tab::AbstractTableau, op::AbstractPauli)
-    set_operator!(tab.res_workspace, tab, op)
-    return all(iszero, tab.res_workspace)
-end
-
-@inline function _empty_span!(tab::StabilizerTableau, op::_BuiltinFewQuditPauli)
-    _, xs, zs, _ = _few_qudit_pauli_data(op)
-    @inbounds for i in eachindex(xs)
-        iszero(mod(xs[i], tab.d)) && iszero(mod(zs[i], tab.d)) || return false
-    end
-    return true
-end
-
 # The branch of `measure!` for an `op` that commutes with every generator,
-# with `kop` the reduced phase exponent of `op`. It overwrites res_workspace.
+# with `kop` the reduced phase exponent of `op`. A full solve leaves its residual
+# in res_workspace for the destabilizer append hook.
 function _measure_commuting!(rng::Random.AbstractRNG, tab::AbstractTableau, L::TableauLayout,
                              op::AbstractPauli, kop::Int, outcome::Union{Int,Nothing})
     d = tab.d
@@ -809,9 +797,7 @@ function _measure_commuting!(rng::Random.AbstractRNG, tab::AbstractTableau, L::T
 
     # check whether op is in the stabilizer span and set coeffs in c_workspace;
     # the generator basis stays as it is
-    in_span = if m == 0
-        _empty_span!(tab, op)
-    elseif tab isa StabilizerTableau && !tab.iscanonical && _local_span_coeffs!(tab, L, op)
+    in_span = if tab isa StabilizerTableau && !tab.iscanonical && _local_span_coeffs!(tab, L, op)
         true
     else
         _span_coeffs_keep_basis!(tab, L, op)

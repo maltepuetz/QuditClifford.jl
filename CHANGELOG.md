@@ -16,6 +16,12 @@ dependency bump — carries the `skip-changelog` label instead.
 
 ### Performance
 
+- Sparse Pauli measurements use the operand to update the replacement
+  generator’s dot-product cache on destabilizer tableaux. Qubit and small-prime measurements use
+  cheaper phase arithmetic. Noncanonical stabilizer tableaux try a verified
+  local span solve for sparse commuting measurements on up to eight sites.
+  On packed qudit-major tableaux, checking the residual after a local miss
+  can increase the cost of a commuting measurement.
 - Local Clifford gates skip generators that are identity on every gate target
   in the generic gate loop. On 128-site generator-major `UInt8` destabilizer
   tableaux, monitored qubit and qutrit circuits ran 1.23× and 1.33× faster,
