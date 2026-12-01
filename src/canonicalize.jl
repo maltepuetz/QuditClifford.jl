@@ -164,13 +164,14 @@ updating phases consistently and caching pivot metadata.
 - `tab::AbstractTableau`: Tableau to canonicalize in-place.
 
 # Returns
-- `nothing`. Mutates `tab`.
+- `tab` itself, in canonical form.
 
 # Examples
 ```jldoctest
 julia> tab = DestabilizerTableau(2, 3; state = :ghz);
 
-julia> canonicalize!(tab)
+julia> canonicalize!(tab) === tab
+true
 
 julia> tab == DestabilizerTableau(2, 3; state = :ghz)   # the same state
 true
@@ -185,7 +186,7 @@ true
 """
 function canonicalize!(tab::AbstractTableau)
     _canonicalize!(tab, _layout_marker(tab))
-    return nothing
+    return tab
 end
 
 _canonicalize!(tab::AbstractTableau, L::TableauLayout) = _canonicalize_generic!(tab, L)

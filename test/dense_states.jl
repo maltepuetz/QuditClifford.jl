@@ -271,8 +271,7 @@ end
         @test again == before && isequal(again, before) && hash(again) == hash(before)
         permuted = TT(d, stabilizer_matrix(tab)[:, randperm(rng, 3)]; m=3)
         @test ket(permuted) == before && hash(ket(permuted)) == hash(before)
-        # canonicalize! returns nothing, so compare after the fact
-        canonicalize!(tab)
+        @test canonicalize!(tab) === tab
         @test ket(tab) == before
     end
 
