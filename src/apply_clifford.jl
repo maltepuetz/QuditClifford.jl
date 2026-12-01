@@ -825,6 +825,10 @@ end
     return tab
 end
 
+# A local identity stays fixed and contributes zero phase and x·z deltas.
+@inline _identity_on_targets(v::Tuple) = iszero(foldl(|, v; init = 0))
+@inline _identity_on_targets(v::Vector{Int}) = all(iszero, v)
+
 # The per-generator column loop, for every layout and backing.
 @inline function _apply_columns_generic!(tab::AbstractTableau, prep::AbstractPreparedClifford,
                                          L::TableauLayout)
@@ -832,6 +836,7 @@ end
     phase = _phase(tab)
     @inbounds for j in 1:tab.m
         v = _gather_prepared!(prep, stab, j)
+        _identity_on_targets(v) && continue
         vout = _matvec_prepared!(prep, v)
         if prep.storephase
             δ = _phase(prep, v, vout)
@@ -871,6 +876,7 @@ function _after_clifford!(tab::DestabilizerTableau, L::TableauLayout,
     destab = _destab(tab, L)
     @inbounds for j in 1:tab.m
         v = _gather_prepared!(prep, destab, j)
+        _identity_on_targets(v) && continue
         vout = _matvec_prepared!(prep, v)
         _scatter_prepared!(prep, destab, j, vout)
     end
