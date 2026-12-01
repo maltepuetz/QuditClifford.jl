@@ -591,6 +591,38 @@ end
     end
 end
 
+@testset "Packed sparse receiver updates on pure and mixed tableaux" begin
+    n = 321
+    for p in (64, 65), removed in (0, 2), dephase in (false, true)
+        a, b = mkbit_pair(:qudit) do E
+            tab = StabilizerTableau(2, n; state=:Z, storephase=false, layout=:qudit, eltype=E)
+            apply!(tab, SUM(1, p))
+            for i in 1:removed
+                dephase!(tab, SinglePauli(n + 1 - i, 1, 0))
+            end
+            tab
+        end
+        @test a.m == n - removed
+        # Generator 130 absorbs the pivot in a different packed word.
+        op = DoublePauli(p, 1, 0, 130, 1, 0)
+        if dephase
+            dephase!(a, op)
+            dephase!(b, op)
+            @test a.m == n - removed - 1
+        else
+            ra, rb = Xoshiro(3), Xoshiro(3)
+            @test measure!(ra, a, op) == measure!(rb, b, op)
+            @test rand(ra, UInt64) == rand(rb, UInt64)
+        end
+        @test mkref_same_state(a, b)
+        @test st_capacity_zero(a)
+        @test st_padding_zero(a)
+        for (i, (lo, hi)) in enumerate(stabilizer_endpoints(a))
+            @test a.support_lo[i] <= lo <= hi <= a.support_hi[i]
+        end
+    end
+end
+
 @testset "Pivot phases and cached dot products at the native reduction cutoff" begin
     cutoff = 1 << (Sys.WORD_SIZE ÷ 3 - 1)
     # Adjacent primes straddle the small-d polynomial on both native word sizes.

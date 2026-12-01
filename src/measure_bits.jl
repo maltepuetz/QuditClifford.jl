@@ -19,7 +19,9 @@
 #   parity and its support are read from there.
 # - Qudit-major, column 1 of `word_workspace` holds the commutator mask over
 #   generators, the XOR of the operand's support columns. The pivot is its
-#   lowest set bit. The pivot generator is gathered along qudits into columns
+#   lowest set bit. On a phase-free stabilizer tableau with a sparse mask, the
+#   kernel reads the pivot directly as it updates receivers. The general path
+#   gathers the pivot generator along qudits into columns
 #   3 (X) and 4 (Z), with its support listed in `zacc_workspace`, and every
 #   anticommuting generator is updated 64 at a time: the phase planes from the
 #   mask and the parity words `⊻_{q: x_p[q] = 1} z[:, q]` (column 2), the cache
@@ -484,6 +486,7 @@ function _qm_bit_absorb_plain!(tab::_BitStab, b::_QMBits, pivot::Int, m::Int, di
         nz += mask[w, 1] != 0
     end
     div == 0 || nz <= (nwm - 1) ÷ div || return false
+    !clear && nz == 0 && return true  # dephase! drops a lone pivot itself
     lo, hi = tab.support_lo[pivot], tab.support_hi[pivot]
     first_site, last_site = hi, lo
     @inbounds for q in lo:hi
@@ -517,6 +520,7 @@ end
 # Add the pivot into every other anticommuting generator. Measurement also
 # clears the old pivot before installing the operand. Only the destabilizer
 # hook needs a copy of the old pivot and the returned number of occupied sites.
+# The direct sparse update leaves the pivot scratch untouched and returns zero.
 function _qm_bit_absorb!(tab::_BitTableau, b::_QMBits, pivot::Int, m::Int, div::Int,
                          clear::Bool = false)
     wp, bp = _word_index(pivot), (UInt64(1) << _bit_offset(pivot))

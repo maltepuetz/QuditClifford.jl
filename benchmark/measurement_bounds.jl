@@ -12,7 +12,7 @@ function event(rng, circuit, n)
     end
     if rand(rng) < 0.688
         a = rand(rng, 1:2n)
-        rand(rng, 1:1) # historical draw of the Fendley exponent b = 1
+        rand(rng, 1:1) # Preserve the event RNG draw for the fixed exponent b = 1.
         return n + a
     end
     j = rand(rng, 1:n)
