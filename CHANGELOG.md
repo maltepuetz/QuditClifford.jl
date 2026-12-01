@@ -16,6 +16,11 @@ dependency bump — carries the `skip-changelog` label instead.
 
 ### Performance
 
+- Local Clifford gates skip generators that are identity on every gate target
+  in the generic gate loop. On 128-site generator-major `UInt8` destabilizer
+  tableaux, monitored qubit and qutrit circuits ran 1.23× and 1.33× faster,
+  respectively. Dense gate-only controls took 10% and 3% longer (Julia 1.12.7,
+  Intel Core i7-13700).
 - At 4,096 sites, a step of 8,192 local `measure!` calls on the open Ising
   chain took 0.77 ms with a qudit-major packed-qubit `StabilizerTableau`
   and phases off, down from 55.4 ms (Julia 1.13.4, Intel Core i7-13700).
