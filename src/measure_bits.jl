@@ -358,12 +358,66 @@ const _BIT_QM_SPARSE_DIV = 4
 
 # The commutator mask of generators `1:m` with the operand into column 1 of
 # `ws`, and the pivot, its lowest set bit (0 when the mask is zero).
+#
+# A sparse operand selects at most `2D` word columns (the X column of a qudit
+# with an odd Z exponent, the Z column of one with an odd X exponent). Up to
+# four are XORed in one pass that also stores the mask and ORs its words, so
+# the mask is written once and a commuting operand needs no pivot scan.
+@inline _qm_col(b::_QMBits, isz::Bool, q::Int, nwm::Int) = view(isz ? b.z : b.x, 1:nwm, q)
+
+@inline function _qm_mask_store!(ws, nwm, first::T, rest::Vararg{T,N}) where {T,N}
+    columns = (first, rest...)
+    any_hit = UInt64(0)
+    @inbounds @simd ivdep for w in 1:nwm
+        mask = mapreduce(col -> col[w], xor, columns)
+        ws[w, 1] = mask
+        any_hit |= mask
+    end
+    return any_hit
+end
+
 function _qm_bit_mask!(ws::Matrix{UInt64}, b::_QMBits, op::NPauli{D}, m::Int) where {D}
-    x, z = b.x, b.z
+    # D is known at compile time. Long tuples go straight to the column loop.
+    D > 4 && return _qm_bit_mask_columns!(ws, b, op, m)
     nwm = _nwords(m)
+    nwm == 0 && return 0
+    k = 0
+    c0 = _qm_col(b, false, 1, nwm)
+    c1 = c2 = c3 = c4 = c0
+    @inbounds for i in 1:D
+        q = op.qudits[i]
+        if isodd(op.zs[i])
+            k += 1
+            c4, c3, c2, c1 = c3, c2, c1, _qm_col(b, false, q, nwm)
+        end
+        if isodd(op.xs[i])
+            k += 1
+            c4, c3, c2, c1 = c3, c2, c1, _qm_col(b, true, q, nwm)
+        end
+    end
+    k > 4 && return _qm_bit_mask_columns!(ws, b, op, m)
+    acc = k == 0 ? _qm_mask_zero!(ws, nwm) :
+          k == 1 ? _qm_mask_store!(ws, nwm, c1) :
+          k == 2 ? _qm_mask_store!(ws, nwm, c1, c2) :
+          k == 3 ? _qm_mask_store!(ws, nwm, c1, c2, c3) :
+                   _qm_mask_store!(ws, nwm, c1, c2, c3, c4)
+    # Columns of generators past `m` are zero, so a zero OR means a zero mask.
+    acc == 0 && return 0
+    return _qm_bit_pivot(ws, m)
+end
+
+@inline function _qm_mask_zero!(ws::Matrix{UInt64}, nwm::Int)
     @inbounds for w in 1:nwm
         ws[w, 1] = UInt64(0)
     end
+    return UInt64(0)
+end
+
+# The column-by-column mask and pivot for longer operands.
+function _qm_bit_mask_columns!(ws::Matrix{UInt64}, b::_QMBits, op::NPauli{D}, m::Int) where {D}
+    x, z = b.x, b.z
+    nwm = _nwords(m)
+    _qm_mask_zero!(ws, nwm)
     @inbounds for i in 1:D
         q = op.qudits[i]
         if isodd(op.zs[i])
@@ -379,6 +433,7 @@ function _qm_bit_mask!(ws::Matrix{UInt64}, b::_QMBits, op::NPauli{D}, m::Int) wh
     end
     return _qm_bit_pivot(ws, m)
 end
+
 function _qm_bit_mask!(ws::Matrix{UInt64}, b::_QMBits, op::Vector{Int}, m::Int)
     x, z = b.x, b.z
     n = b.n
@@ -412,20 +467,82 @@ end
     return 0
 end
 
-# Every generator of `1:m` other than `pivot` whose bit is set in the mask
-# (column 1 of word_workspace) absorbs generator `pivot`, which is left as it
-# is. The pivot is gathered along qudits into columns 3 (X) and 4 (Z), and its
-# support into zacc_workspace; returns the size of that support. `div` sets
-# the sparse cutoff (`_BIT_QM_SPARSE_DIV`, 0 for always sparse); every choice
-# gives the same result.
-function _qm_bit_absorb!(tab::_BitTableau, b::_QMBits, pivot::Int, m::Int, div::Int)
+# For a stabilizer tableau without phases, a receiver needs only the old
+# pivot's bits at its occupied sites. Update receivers and clear the pivot
+# in one pass. Return false for a dense mask, before changing any generator.
+function _qm_bit_absorb_plain!(tab::_BitStab, b::_QMBits, pivot::Int, m::Int, div::Int,
+                               clear::Bool)
+    mask = tab.word_workspace
+    words = tab.c_workspace
+    x, z = b.x, b.z
+    nwm = _nwords(m)
+    wp, bp = _word_index(pivot), (UInt64(1) << _bit_offset(pivot))
+    nz = 0
+    # The pivot is the lowest set bit. Its bit has already been removed.
+    @inbounds for w in wp:nwm
+        words[nz + 1] = w
+        nz += mask[w, 1] != 0
+    end
+    div == 0 || nz <= (nwm - 1) ÷ div || return false
+    lo, hi = tab.support_lo[pivot], tab.support_hi[pivot]
+    first_site, last_site = hi, lo
+    @inbounds for q in lo:hi
+        px = x[wp, q] & bp
+        pz = z[wp, q] & bp
+        (px | pz) == 0 && continue
+        first_site = min(first_site, q)
+        last_site = q
+        if px != 0
+            clear && (x[wp, q] &= ~bp)
+            for i in 1:nz
+                w = words[i]
+                x[w, q] ⊻= mask[w, 1]
+            end
+        end
+        if pz != 0
+            clear && (z[wp, q] &= ~bp)
+            for i in 1:nz
+                w = words[i]
+                z[w, q] ⊻= mask[w, 1]
+            end
+        end
+    end
+    @inbounds for i in 1:nz
+        w = words[i]
+        _include_word_support!(tab, w, mask[w, 1], first_site, last_site)
+    end
+    return true
+end
+
+# Add the pivot into every other anticommuting generator. Measurement also
+# clears the old pivot before installing the operand. Only the destabilizer
+# hook needs a copy of the old pivot and the returned number of occupied sites.
+function _qm_bit_absorb!(tab::_BitTableau, b::_QMBits, pivot::Int, m::Int, div::Int,
+                         clear::Bool = false)
+    wp, bp = _word_index(pivot), (UInt64(1) << _bit_offset(pivot))
+    @inbounds tab.word_workspace[wp, 1] &= ~bp
+    if tab isa _BitStab && !tab.storephase && _qm_bit_absorb_plain!(tab, b, pivot, m, div, clear)
+        return 0
+    end
+    np = _qm_bit_absorb_general!(tab, b, pivot, m, div)
+    if clear
+        x, z = b.x, b.z
+        @inbounds for s in 1:np
+            q = tab.zacc_workspace[s]
+            x[wp, q] &= ~bp
+            z[wp, q] &= ~bp
+        end
+    end
+    return np
+end
+
+function _qm_bit_absorb_general!(tab::_BitTableau, b::_QMBits, pivot::Int, m::Int, div::Int)
     ws = tab.word_workspace
     sites = tab.zacc_workspace
     n = b.n
     x, z = b.x, b.z
     nwm = _nwords(m)
     wp, bp = _word_index(pivot), _bit_offset(pivot)
-    @inbounds ws[wp, 1] &= ~(UInt64(1) << bp)
 
     lo, hi = tab.support_lo[pivot], tab.support_hi[pivot]
     words = _word_index(lo):_word_index(hi)
@@ -462,7 +579,8 @@ function _qm_bit_absorb!(tab::_BitTableau, b::_QMBits, pivot::Int, m::Int, div::
 
     mw = tab.c_workspace
     nz = 0
-    @inbounds for w in 1:nwm
+    # The pivot is the lowest set bit, so the words before its word are zero.
+    @inbounds for w in wp:nwm
         if ws[w, 1] != 0
             nz += 1
             mw[nz] = w
@@ -572,18 +690,9 @@ function _measure_bits_qm!(rng::Random.AbstractRNG, tab::_BitTableau, L::QuditMa
 
     # The outcome is random; draw it before anything in tab changes.
     t = _random_outcome(rng, outcome, 2)
-    np = _qm_bit_absorb!(tab, stab, pivot, m, div)
-
     # The pivot generator vanishes outside its support, so clearing it there
-    # zeroes it before the operand is written.
-    x, z = stab.x, stab.z
-    sites = tab.zacc_workspace
-    wp, clr = _word_index(pivot), ~(UInt64(1) << _bit_offset(pivot))
-    @inbounds for s in 1:np
-        k = sites[s]
-        x[wp, k] &= clr
-        z[wp, k] &= clr
-    end
+    # (inside the absorb) zeroes it before the operand is written.
+    np = _qm_bit_absorb!(tab, stab, pivot, m, div, true)
     _bit_set_operand!(stab, pivot, opc)
     _set_support!(tab, pivot, _operand_bounds(tab, opc))
     _bit_measured_scalars!(tab, pivot, t, kop, _bit_operand_xz(opc))
