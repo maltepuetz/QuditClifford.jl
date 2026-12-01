@@ -160,8 +160,10 @@ previous destabilizer's support can each require work outside the pivot interval
 The cache uses two machine integers per generator slot (64 KiB total at
 4096 sites on a 64-bit machine). Cancellation can leave an interval wider
 than its generator. A multisite gate widens intervals for generators acting
-on its targets. A second such gate before an interval is tightened widens all
-active intervals once, so subsequent gate-only work can skip bookkeeping.
-Measurements tighten replaced pivots again. A periodic bond across the ends
-of a register spans the full linear interval. Use
-[`stabilizer_endpoints`](@ref) for exact endpoints in the current basis.
+on its targets. After consecutive gates, the kernel can widen all active
+intervals once. Subsequent gates then skip the bounds pass. If a measurement
+tightens just one column, the next gate needs to check only that column.
+`canonicalize!`, `canonicalize_clip!` and loading a tableau restore exact
+bounds. A periodic bond across the ends of a register spans the full linear
+interval. Use [`stabilizer_endpoints`](@ref) for exact endpoints in the
+current basis.

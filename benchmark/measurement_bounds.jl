@@ -1,5 +1,6 @@
 # End-to-end timing, separate from the CI microbenchmarks.
-# julia -t1 -O2 --project=. benchmark/measurement_bounds.jl open 2 qudit 4096
+# For steady-state comparisons, prepare one checkpoint and use it for both
+# revisions. See benchmark/README.md for the two commands.
 # Optional trailing arguments: checkpoint, draw|replay|audit|prepare, seed. A checkpoint
 # serializes (raw X/Z generator matrix, RNG). Use "-" for a fresh X product.
 # prepare accepts a final step count (default 4L) and writes a new checkpoint.

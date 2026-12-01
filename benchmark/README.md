@@ -480,8 +480,8 @@ with CPU 4 available, create an equilibrated packed-qubit checkpoint and time
 a qudit-major trajectory. Replace the project path with each checkout in turn.
 
 ```sh
-julia -t1 -O2 --startup-file=no --project=. benchmark/measurement_bounds.jl open 2 qudit 4096 /tmp/ising.bin prepare 1
-taskset -c 4 julia -t1 -O2 --startup-file=no --project=. benchmark/measurement_bounds.jl open 2 qudit 4096 /tmp/ising.bin draw
+julia -t1 -O2 --startup-file=no --project=. benchmark/measurement_bounds.jl open 2 qudit 4096 ising-checkpoint.bin prepare 1
+taskset -c 4 julia -t1 -O2 --startup-file=no --project=. benchmark/measurement_bounds.jl open 2 qudit 4096 ising-checkpoint.bin draw
 ```
 
 The positional arguments are circuit (`open` or `ring`), prime dimension
