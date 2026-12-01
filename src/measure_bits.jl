@@ -117,12 +117,12 @@ end
 
 # Overwrite generator `pivot` with the operand and return the parity of its
 # x·z. A dense operand is copied from its packed form in columns 3-4 of `ws`.
-@inline function _gm_bit_set_pivot!(b::_GMBits, pivot::Int, op::NPauli, ::Matrix{UInt64})
-    _zero_gen!(b, pivot)
+@inline function _gm_bit_set_pivot!(b::_GMBits, pivot::Int, op::NPauli, ::Matrix{UInt64}, lo, hi)
+    _zero_gen!(b, pivot, _word_index(lo):_word_index(hi))
     _bit_set_operand!(b, pivot, op)
     return _bit_operand_xz(op)
 end
-@inline function _gm_bit_set_pivot!(b::_GMBits, pivot::Int, ::Vector{Int}, ws::Matrix{UInt64})
+@inline function _gm_bit_set_pivot!(b::_GMBits, pivot::Int, ::Vector{Int}, ws::Matrix{UInt64}, lo, hi)
     x, z = b.x, b.z
     s = UInt64(0)
     @inbounds @simd for w in axes(x, 1)
@@ -172,9 +172,9 @@ end
 end
 
 # The first generator in `lo:m` that anticommutes with the operand, or 0.
-@inline function _gm_bit_first(b::_GMBits, op::_BitOperand, ws::Matrix{UInt64}, lo::Int, m::Int)
+@inline function _gm_bit_first(tab, b::_GMBits, op::_BitOperand, ws::Matrix{UInt64}, lo::Int, m::Int)
     for j in lo:m
-        _gm_bit_comm(b, j, op, ws) == 0 || return j
+        _may_hit(tab, j, op) && _gm_bit_comm(b, j, op, ws) != 0 && return j
     end
     return 0
 end
@@ -183,27 +183,35 @@ end
 # later generator of `1:m` that anticommutes with the operand absorb it, with
 # the phase planes `P` and the cache plane `C` (`nothing` when absent).
 # Generator `pivot` itself is left as it is.
-function _gm_bit_absorb!(b::_GMBits, P::Union{Nothing,Matrix{UInt64}},
+function _gm_bit_absorb!(tab, b::_GMBits, P::Union{Nothing, Matrix{UInt64}},
                          C::Union{Nothing,Matrix{UInt64}}, ws::Matrix{UInt64},
                          op::_BitOperand, pivot::Int, m::Int, kws::Int)
     x, z = b.x, b.z
-    nw = size(x, 1)
+    words = _word_index(tab.support_lo[pivot]):_word_index(tab.support_hi[pivot])
+    lo, hi = tab.n+1, 0
     xzp = UInt64(0)
-    @inbounds @simd for w in 1:nw
+    @inbounds for w in words
         px = x[w, pivot]
         pz = z[w, pivot]
         ws[w, 1] = px
         ws[w, 2] = pz
         xzp ⊻= px & pz
+        occupied = px | pz
+        if occupied != 0
+            lo = min(lo,(w - 1) * _WORD_BITS + trailing_zeros(occupied) + 1)
+            hi = w * _WORD_BITS - leading_zeros(occupied)
+        end
     end
     xzp = (count_ones(xzp) % UInt64) & UInt64(1)
     kl = (kws % UInt64) & UInt64(1)
     kh = ((kws >> 1) % UInt64) & UInt64(1)
     for i in (pivot + 1):m
+        _may_hit(tab, i, op) || continue
         _gm_bit_comm(b, i, op, ws) == 0 && continue
+        _include_support!(tab, i, lo, hi)
         cb = UInt64(0)
         cz = UInt64(0)
-        @inbounds @simd for w in 1:nw
+        @inbounds @simd for w in words
             xi = x[w, i]
             zi = z[w, i]
             px = ws[w, 1]
@@ -234,16 +242,17 @@ function _measure!(rng::Random.AbstractRNG, tab::_BitTableau, L::GeneratorMajor,
     stab = _stab(tab, L)
     ws = tab.word_workspace
     _gm_bit_pack_operand!(ws, opc, tab.n)
-    pivot = _gm_bit_first(stab, opc, ws, 1, m)
+    pivot = _gm_bit_first(tab, stab, opc, ws, 1, m)
     pivot == 0 && return _bit_measure_commuting!(rng, tab, L, op, opc, kop, outcome)
 
     # The outcome is random; draw it before anything in tab changes.
     t = _random_outcome(rng, outcome, 2)
     kws = tab.storephase ? _phase(tab)[pivot] : 0
-    _gm_bit_absorb!(stab, _bit_phase_planes(tab), _bit_cache(tab), ws, opc, pivot, m, kws)
-    xz = _gm_bit_set_pivot!(stab, pivot, opc, ws)
+    _gm_bit_absorb!(tab, stab, _bit_phase_planes(tab), _bit_cache(tab), ws, opc, pivot, m, kws)
+    xz = _gm_bit_set_pivot!(stab, pivot, opc, ws, tab.support_lo[pivot], tab.support_hi[pivot])
     _bit_measured_scalars!(tab, pivot, t, kop, xz)
     _after_bit_noncommuting_measurement!(tab, L, pivot, m, opc, 0)
+    _set_support!(tab, pivot, _operand_bounds(tab, opc))
     tab.iscanonical = false
     return t
 end
@@ -255,10 +264,10 @@ function _dephase!(tab::_BitTableau, L::GeneratorMajor, op::AbstractPauli)
     stab = _stab(tab, L)
     ws = tab.word_workspace
     _gm_bit_pack_operand!(ws, opc, tab.n)
-    pivot = _gm_bit_first(stab, opc, ws, 1, m)
+    pivot = _gm_bit_first(tab, stab, opc, ws, 1, m)
     pivot == 0 && return tab
     kws = tab.storephase ? _phase(tab)[pivot] : 0
-    _gm_bit_absorb!(stab, _bit_phase_planes(tab), _bit_cache(tab), ws, opc, pivot, m, kws)
+    _gm_bit_absorb!(tab, stab, _bit_phase_planes(tab), _bit_cache(tab), ws, opc, pivot, m, kws)
     _drop_generator!(tab, L, pivot)
     tab.iscanonical = false
     return tab
@@ -272,7 +281,8 @@ function _after_bit_noncommuting_measurement!(tab::_BitDestab, L::GeneratorMajor
     destab = _destab(tab, L)
     dx, dz = destab.x, destab.z
     ws = tab.word_workspace
-    @inbounds @simd for w in axes(dx, 1)
+    _zero_gen!(destab, pivot)
+    @inbounds @simd for w in _word_index(tab.support_lo[pivot]):_word_index(tab.support_hi[pivot])
         dx[w, pivot] = ws[w, 1]
         dz[w, pivot] = ws[w, 2]
     end
@@ -406,12 +416,14 @@ function _qm_bit_absorb!(tab::_BitTableau, b::_QMBits, pivot::Int, m::Int, div::
     wp, bp = _word_index(pivot), _bit_offset(pivot)
     @inbounds ws[wp, 1] &= ~(UInt64(1) << bp)
 
-    @inbounds for w in 1:_nwords(n)
+    lo, hi = tab.support_lo[pivot], tab.support_hi[pivot]
+    words = _word_index(lo):_word_index(hi)
+    @inbounds for w in words
         ws[w, 3] = UInt64(0)
         ws[w, 4] = UInt64(0)
     end
     np = 0
-    @inbounds for k in 1:n
+    @inbounds for k in lo:hi
         xb = (x[wp, k] >> bp) & UInt64(1)
         zb = (z[wp, k] >> bp) & UInt64(1)
         if (xb | zb) != 0
@@ -431,7 +443,7 @@ function _qm_bit_absorb!(tab::_BitTableau, b::_QMBits, pivot::Int, m::Int, div::
     xzm = UInt64(0)
     if C !== nothing
         s = UInt64(0)
-        @inbounds for w in 1:_nwords(n)
+        @inbounds for w in words
             s ⊻= ws[w, 3] & ws[w, 4]
         end
         xzm = _bit_word(count_ones(s))
@@ -443,6 +455,7 @@ function _qm_bit_absorb!(tab::_BitTableau, b::_QMBits, pivot::Int, m::Int, div::
         if ws[w, 1] != 0
             nz += 1
             mw[nz] = w
+            _include_word_support!(tab, w, ws[w, 1], sites[1], sites[np])
         end
     end
     nz == 0 && return np
@@ -561,6 +574,7 @@ function _measure_bits_qm!(rng::Random.AbstractRNG, tab::_BitTableau, L::QuditMa
         z[wp, k] &= clr
     end
     _bit_set_operand!(stab, pivot, opc)
+    _set_support!(tab, pivot, _operand_bounds(tab, opc))
     _bit_measured_scalars!(tab, pivot, t, kop, _bit_operand_xz(opc))
     _after_bit_noncommuting_measurement!(tab, L, pivot, m, opc, np)
     tab.iscanonical = false

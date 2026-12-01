@@ -14,6 +14,11 @@ dependency bump — carries the `skip-changelog` label instead.
   Use `canonicalize_clip!(tab)` to put pure or mixed prime-qudit tableaux in
   clipped gauge for one-dimensional analysis.
 
+### Performance
+
+- Local measurements gather a stabilizer pivot within its cached site interval
+  in both storage layouts, reducing time per step in 1D measurement circuits.
+
 ### Changed
 
 - **Breaking:** `canonicalize!(tab)` now returns the input tableau. Calls that

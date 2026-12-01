@@ -134,7 +134,7 @@ function _measure_qm!(rng::Random.AbstractRNG, tab::AbstractTableau, L::QuditMaj
     # Copy the pivot generator into pivot_workspace and its support into
     # zacc_workspace, then replace it by the measured operator.
     pu = _prepare_pivot_update(tab, L, pivot, comm0)
-    set_operator!(tab, L, pivot, op)
+    _replace_measured_pivot!(tab, L, pivot, op, opc, pu.nsupp)
     if tab.storephase
         _phase(tab)[pivot] = _measured_generator_phase(t, kop, d)
     end
@@ -169,6 +169,9 @@ function _qm_absorb_pivot!(tab::AbstractTableau, L::QuditMajor, pivot::Int,
     idx = tab.c_workspace
     k = _qm_list_nonzero!(idx, alpha)
     k == 0 && return nothing
+    @inbounds for r in 1:k
+        _include_support!(tab, idx[r], sites[1], sites[pu.nsupp])
+    end
 
     if k <= m ÷ div
         # The pivot's sites cover its whole support, so the site-restricted
@@ -274,7 +277,7 @@ end
 # every anticommuting generator other than the pivot absorbs the power
 # α_i = -c_i / c_p of the pivot through `_qm_absorb_pivot!`, as in the random
 # branch of `measure!`, and the pivot is dropped. The phases follow
-# `mul_col_by_workspace_power!` and the destabilizer caches the patch of
+# the dense column product and the destabilizer caches the patch of
 # `_absorb_pivot_scalars!`, which equals their recomputation by
 # `_update_xdotz_cache!`, so the result is the generic one bit for bit.
 function _dephase!(tab::AbstractTableau, L::QuditMajor, op::AbstractPauli)

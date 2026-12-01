@@ -25,3 +25,7 @@ function _check_copy_compatible(dst::AbstractTableau, src::AbstractTableau)
         "$(nameof(Ed)) and source eltype = $(nameof(Es))."))
     return nothing
 end
+
+# A second multisite gate with no intervening tightening switches all active
+# intervals to full range. Further gates then need no per-generator work.
+@enum _SupportGateState::UInt8 _BoundsTracked _BoundsAfterGate _BoundsFull

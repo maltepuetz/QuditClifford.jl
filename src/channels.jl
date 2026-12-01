@@ -36,6 +36,8 @@ function _drop_generator!(tab::AbstractTableau, L::TableauLayout, j::Int)
         phase[last] = 0
     end
     _on_generator_dropped!(tab, L, j, last)
+    tab.support_lo[j], tab.support_hi[j] = tab.support_lo[last], tab.support_hi[last]
+    tab.support_lo[last], tab.support_hi[last] = tab.n+1, 0
     tab.m = last - 1
     return nothing
 end
@@ -95,23 +97,19 @@ function _dephase_generic!(tab::AbstractTableau, L::TableauLayout, op::AbstractP
 
     stab = _stab(tab, L)
     pivot = 0
-    comm0 = 0
-    kws = 0
+    pu = _PivotUpdate(0, false, 0, 0, 0, 0)
     for i in 1:m
+        _may_hit(tab, i, opc) || continue
         c = mod(commutation_col(stab, i, opc), d)
         c == 0 && continue
         if pivot == 0
-            # The pivot is kept in pivot_workspace, its phase in `kws`, and it
-            # is removed afterwards; the other noncommuting generators absorb a
-            # power of it.
-            _copy_gen!(tab.pivot_workspace, stab, i)
-            kws = tab.storephase ? _phase(tab)[i] : 0
+            # Later noncommuting generators absorb this pivot before it is dropped.
+            pu = _prepare_pivot_update(tab, L, i, c)
             pivot = i
-            comm0 = c
         else
-            a = mod(-c * tab.inversemod(comm0, d), d)
-            mul_col_by_workspace_power!(tab, L, i, a, kws)
-            _on_noncommuting_col_updated!(tab, L, i)
+            a = mod(c * pu.ninv, d)
+            _include_support!(tab, i, tab.zacc_workspace[1], tab.zacc_workspace[pu.nsupp])
+            _absorb_pivot_power!(tab, L, i, a, pu)
         end
     end
 
@@ -213,6 +211,7 @@ function _prepare_sites!(tab::AbstractTableau, L::TableauLayout, sites, basis)
         newcol = tab.m + 1
         _set_site_column!(stab, phase, tab.d, newcol, Int(q),
                           _reset_basis_at(basis, k), tab.storephase)
+        _set_support!(tab, newcol, (Int(q), Int(q)))
         tab.m = newcol
         _copy_gen!(res, stab, newcol)
         _after_append_measurement!(tab, L, newcol, res)

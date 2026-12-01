@@ -49,9 +49,11 @@ _canonicalize!(tab::_BitTableau, L::GeneratorMajor) = _canonicalize_gm_bits!(tab
 # eliminated generator.
 function _canonicalize_gm_bits!(tab::_BitTableau, L::GeneratorMajor)
     (0 <= tab.m <= tab.n) || throw(ArgumentError("m must satisfy 0 ≤ m ≤ tab.n"))
+    _full_support!(tab)
     _canonicalize_gm_bits!(_stab(tab, L), _bit_phase_planes(tab), _canon_destab(tab, L),
                            tab.m, tab.pivcol_of_row)
     _bit_cache_gm!(tab.xdotz_cache.planes, _stab(tab, L), tab.m)
+    _read_support!(tab, _stab(tab, L), tab.m)
     tab.iscanonical = true
     return nothing
 end

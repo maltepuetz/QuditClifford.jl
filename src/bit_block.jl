@@ -373,9 +373,9 @@ end
 
 ## generator-major
 
-function _zero_gen!(b::_GMBits, j::Int)
+function _zero_gen!(b::_GMBits, j::Int, words=1:_nwords(b.n))
     x, z = b.x, b.z
-    @inbounds @simd for w in axes(x, 1)
+    @inbounds @simd for w in words
         x[w, j] = UInt64(0)
         z[w, j] = UInt64(0)
     end

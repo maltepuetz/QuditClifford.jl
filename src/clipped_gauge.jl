@@ -50,6 +50,7 @@ function _clip_eliminate!(tab, b, dual, target, donor, β, inv2)
             dot_xz_col(b, donor, target, d), dot_xz_col(b, donor, d), d, phase_modulus(d), inv2)
     end
     tab.iscanonical = false
+    _include_support!(tab, target, tab.support_lo[donor], tab.support_hi[donor])
     _gen_submul!(b, target, b, donor, β, d)
     _dual_addmul!(dual, donor, target, β, d)
     if dual !== nothing
@@ -123,8 +124,12 @@ true
 ```
 """
 function canonicalize_clip!(tab::AbstractTableau)
-    tab.m <= 1 && return tab
+    tab.m == 0 && return tab
     L = _layout_marker(tab)
+    if tab.m == 1
+        _read_support!(tab, _stab(tab, L), 1)
+        return tab
+    end
     _clip_basis!(tab, _stab(tab, L), _canon_destab(tab, L))
     return tab
 end
@@ -141,7 +146,8 @@ function _clip_basis!(tab, b, dual)
     # independence at that left end. sortperm breaks ties by column index.
     fill!(donors, (0, 0))
     for j in sortperm(left; rev=true)
-        _clip_insert!(tab, b, dual, donors, j, tab.n:-1:left[j], inv2)
+        right = _clip_insert!(tab, b, dual, donors, j, tab.n:-1:left[j], inv2)
+        _set_support!(tab, j, (left[j], right))
     end
     return
 end

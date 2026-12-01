@@ -198,6 +198,7 @@ _canonicalize!(tab::AbstractTableau, L::TableauLayout) = _canonicalize_generic!(
 
 # The per-generator `canonicalize!`, for every layout and storage.
 function _canonicalize_generic!(tab::AbstractTableau, L::TableauLayout)
+    _full_support!(tab)
     _canonicalize_tableau!(
         _stab(tab, L),
         _phase(tab),
@@ -209,6 +210,7 @@ function _canonicalize_generic!(tab::AbstractTableau, L::TableauLayout)
         tab.pivcol_of_row,
         tab.xdotz_cache,
     )
+    _read_support!(tab, _stab(tab, L), tab.m)
     tab.iscanonical = true
     return nothing
 end

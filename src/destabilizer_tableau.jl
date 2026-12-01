@@ -127,6 +127,10 @@ mutable struct DestabilizerTableau{IM<:InverseMod, E<:_StorageEltype, W<:Union{E
     layout::Union{GeneratorMajor, QuditMajor}  # GeneratorMajor: generator j in column j; QuditMajor: in row j
     inversemod::IM                     # inverse mod function for dimension d
 
+    support_gate_state::_SupportGateState
+    support_lo::Vector{Int}            # conservative first occupied site per stabilizer
+    support_hi::Vector{Int}            # conservative last occupied site per stabilizer
+
     # workspaces
     generator_workspace::Vector{Int}   # length 2n + storephase
     pivot_workspace::Vector{E}         # length 2n, [x; z] of a pivot or new destabilizer (no phase)

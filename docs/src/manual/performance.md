@@ -145,3 +145,23 @@ first calls are fast in a new session. The workload uses PrecompileTools and
 can be switched off through its preferences. Other argument types, such as a
 tableau built with `eltype = Int`, a different integer type or an unusual
 Pauli representation, compile on first use as usual.
+
+### Measurements on short generators
+
+Both storage layouts keep an inclusive interval around the occupied sites of
+each stored stabilizer generator. On a random measurement, the kernel gathers
+the old pivot inside this interval. Generators that absorb the pivot inherit
+its observed extent. Generator-major storage can also skip a commutator when
+all sites of a sparse operand fall outside the generator's interval.
+Qudit-major storage still computes commutators across generators at the
+operand sites. Phase tracking, the commuting-branch span solve and the
+previous destabilizer's support can each require work outside the pivot interval.
+
+The cache uses two machine integers per generator slot (64 KiB total at
+4096 sites on a 64-bit machine). Cancellation can leave an interval wider
+than its generator. A multisite gate widens intervals for generators acting
+on its targets. A second such gate before an interval is tightened widens all
+active intervals once, so subsequent gate-only work can skip bookkeeping.
+Measurements tighten replaced pivots again. A periodic bond across the ends
+of a register spans the full linear interval. Use
+[`stabilizer_endpoints`](@ref) for exact endpoints in the current basis.
