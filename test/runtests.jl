@@ -49,6 +49,7 @@ const FUNCTIONAL_FILES_1 = [
     "destabilizers.jl",
     "entanglement.jl",
     "entanglement_profile.jl",
+    "stabilizer_endpoints.jl",
 ]
 const FUNCTIONAL_FILES_2 = [
     "rank_workspaces.jl",
