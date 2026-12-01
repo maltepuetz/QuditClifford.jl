@@ -315,7 +315,7 @@ _workspace_eltype(::Type{Bits}) = UInt8
 
 function _new_workspaces(::Type{E}, n::Int, storephase::Bool) where {E}
     U = _workspace_eltype(E)
-    return (_BoundsTracked, fill(n+1, n), zeros(Int, n), zeros(Int, 2n + (storephase ? 1 : 0)), zeros(U, 2n), zeros(U, n, 3),
+    return (0, _BoundsTracked, fill(n+1, n), zeros(Int, n), zeros(Int, 2n + (storephase ? 1 : 0)), zeros(U, 2n), zeros(U, n, 3),
             _new_word_workspace(E, n), zeros(Int, 2n), _new_cache(E, n),
             zeros(Int, 2n), zeros(Int, n), zeros(Int, n))
 end
@@ -325,7 +325,7 @@ _new_rank_workspaces(::Type{E}, d::Int, n::Int) where {E} =
 _copied_stab(tab::AbstractTableau) =
     (_copy_gen_block(tab.stab_x, tab.n), _copy_gen_block(tab.stab_z, tab.n), copy(tab.phase))
 _copied_workspaces(tab::AbstractTableau) =
-    (tab.support_gate_state, copy(tab.support_lo), copy(tab.support_hi), zero(tab.generator_workspace), zero(tab.pivot_workspace), zero(tab.coeff_workspace),
+    (tab.only_bounded_col, tab.support_gate_state, copy(tab.support_lo), copy(tab.support_hi), zero(tab.generator_workspace), zero(tab.pivot_workspace), zero(tab.coeff_workspace),
      zero(tab.word_workspace), copy(tab.pivcol_of_row), copy(tab.xdotz_cache),
      zero(tab.res_workspace), zero(tab.c_workspace), zero(tab.zacc_workspace))
 _copied_rank_workspaces(tab::AbstractTableau) = (zero(tab.rank_workspace), zero(tab.bit_workspace))
@@ -436,6 +436,7 @@ function _copy_tableau!(dst::AbstractTableau, src::AbstractTableau)
     dst === src && return dst
     _copy_block!(dst.stab_x, src.stab_x)
     _copy_block!(dst.stab_z, src.stab_z)
+    dst.only_bounded_col = src.only_bounded_col
     dst.support_gate_state = src.support_gate_state
     copyto!(dst.support_lo, src.support_lo)
     copyto!(dst.support_hi, src.support_hi)

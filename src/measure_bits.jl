@@ -191,26 +191,35 @@ function _gm_bit_absorb!(tab, b::_GMBits, P::Union{Nothing, Matrix{UInt64}},
     words = _word_index(tab.support_lo[pivot]):_word_index(tab.support_hi[pivot])
     lo, hi = tab.n+1, 0
     xzp = UInt64(0)
-    @inbounds for w in words
-        px = x[w, pivot]
-        pz = z[w, pivot]
-        ws[w, 1] = px
-        ws[w, 2] = pz
-        xzp ⊻= px & pz
-        occupied = px | pz
-        if occupied != 0
-            lo = min(lo, (w - 1) * _WORD_BITS + trailing_zeros(occupied) + 1)
-            hi = w * _WORD_BITS - leading_zeros(occupied)
+    full = tab.support_gate_state == _BoundsFull
+    if full
+        # Every receiver already has full bounds. No extrema are needed.
+        @inbounds @simd for w in words
+            px, pz = x[w, pivot], z[w, pivot]
+            ws[w, 1], ws[w, 2] = px, pz
+            xzp ⊻= px & pz
+        end
+    else
+        @inbounds for w in words
+            px = x[w, pivot]
+            pz = z[w, pivot]
+            ws[w, 1] = px
+            ws[w, 2] = pz
+            xzp ⊻= px & pz
+            occupied = px | pz
+            if occupied != 0
+                lo = min(lo, (w - 1) * _WORD_BITS + trailing_zeros(occupied) + 1)
+                hi = w * _WORD_BITS - leading_zeros(occupied)
+            end
         end
     end
     xzp = (count_ones(xzp) % UInt64) & UInt64(1)
     kl = (kws % UInt64) & UInt64(1)
     kh = ((kws >> 1) % UInt64) & UInt64(1)
-    full = tab.support_gate_state == _BoundsFull
     for i in (pivot + 1):m
         full || _may_hit(tab, i, op) || continue
         _gm_bit_comm(b, i, op, ws) == 0 && continue
-        _include_support!(tab, i, lo, hi)
+        full || _include_support!(tab, i, lo, hi)
         cb = UInt64(0)
         cz = UInt64(0)
         @inbounds @simd for w in words

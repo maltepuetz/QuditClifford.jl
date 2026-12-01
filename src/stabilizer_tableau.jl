@@ -101,6 +101,7 @@ mutable struct StabilizerTableau{IM<:InverseMod, E<:_StorageEltype, W<:Union{E, 
     layout::Union{GeneratorMajor, QuditMajor}  # GeneratorMajor: generator j in column j; QuditMajor: in row j
     inversemod::IM                     # inverse mod function for dimension d
 
+    only_bounded_col::Int              # positive when all other active intervals are full
     support_gate_state::_SupportGateState
     support_lo::Vector{Int}            # conservative first occupied site per stabilizer
     support_hi::Vector{Int}            # conservative last occupied site per stabilizer
@@ -280,6 +281,7 @@ function _reset_preset!(tab::AbstractTableau, L::TableauLayout, state_norm::Symb
                         zeroed::Bool = false)
     m = zeroed ? _fill_preset!(_stab(tab, L), _phase(tab), tab.d, tab.n, state_norm, basis_spec, tab.storephase) :
                  _preset_tableau!(_stab(tab, L), _phase(tab), tab.d, tab.n, state_norm, basis_spec, tab.storephase)
+    tab.only_bounded_col = 0
     tab.support_gate_state = _BoundsTracked
     for j in 1:tab.n
         if j > m

@@ -38,6 +38,12 @@ function _drop_generator!(tab::AbstractTableau, L::TableauLayout, j::Int)
     _on_generator_dropped!(tab, L, j, last)
     tab.support_lo[j], tab.support_hi[j] = tab.support_lo[last], tab.support_hi[last]
     tab.support_lo[last], tab.support_hi[last] = tab.n+1, 0
+    if tab.only_bounded_col == j
+        tab.only_bounded_col = 0
+        tab.support_gate_state = _BoundsFull
+    elseif tab.only_bounded_col == last
+        tab.only_bounded_col = j
+    end
     tab.m = last - 1
     return nothing
 end

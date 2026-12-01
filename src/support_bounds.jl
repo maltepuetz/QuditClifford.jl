@@ -15,11 +15,13 @@ function _full_support!(tab)
         tab.support_lo[j] = 1
         tab.support_hi[j] = tab.n
     end
+    tab.only_bounded_col = 0
     tab.support_gate_state = _BoundsFull
     return nothing
 end
 
 function _read_support!(tab, b, count)
+    tab.only_bounded_col = 0
     tab.support_gate_state = _BoundsTracked
     n = tab.n
     @inbounds for j in 1:count
@@ -62,7 +64,12 @@ end
 @inline function _before_gate!(tab, L::TableauLayout, targets)
     length(targets) <= 1 && return
     tab.support_gate_state == _BoundsFull && return
-    if tab.support_gate_state == _BoundsAfterGate
+    j = tab.only_bounded_col
+    if j != 0
+        # A measurement since the last burst tightened just this column.
+        lo, hi = extrema(targets)
+        _gate_column_support!(tab, _stab(tab, L), j, targets, lo, hi)
+    elseif tab.support_gate_state == _BoundsAfterGate
         _full_support!(tab)
     else
         _gate_support!(tab, _stab(tab, L), targets)
@@ -75,12 +82,17 @@ end
 function _gate_support!(tab, b, targets)
     lo, hi = extrema(targets)
     @inbounds for j in 1:tab.m
-        tab.support_lo[j] <= lo && hi <= tab.support_hi[j] && continue
-        for q in targets
-            if (_xget(b, q, j) | _zget(b, q, j)) != 0
-                _include_support!(tab, j, lo, hi)
-                break
-            end
+        _gate_column_support!(tab, b, j, targets, lo, hi)
+    end
+    return
+end
+
+@inline function _gate_column_support!(tab, b, j, targets, lo, hi)
+    tab.support_lo[j] <= lo && hi <= tab.support_hi[j] && return
+    for q in targets
+        if (_xget(b, q, j) | _zget(b, q, j)) != 0
+            _include_support!(tab, j, lo, hi)
+            return
         end
     end
     return
@@ -98,6 +110,11 @@ end
 # Installing a new local interval ends a run of gates even when the previous
 # interval covered the whole register.
 @inline function _set_support!(tab, col, interval)
+    if tab.support_gate_state == _BoundsFull
+        tab.only_bounded_col = col
+    elseif tab.only_bounded_col != col
+        tab.only_bounded_col = 0
+    end
     tab.support_gate_state = _BoundsTracked
     tab.support_lo[col], tab.support_hi[col] = interval
     return nothing

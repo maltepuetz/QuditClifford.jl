@@ -9,6 +9,10 @@ function check_support_bounds(tab)
     for j in 1:tab.n
         lo, hi = tab.support_lo[j], tab.support_hi[j]
         if j <= tab.m
+            if tab.support_gate_state == SB._BoundsFull ||
+               (tab.only_bounded_col != 0 && j != tab.only_bounded_col)
+                @test (lo, hi) == (1, tab.n)
+            end
             @test all(q -> lo <= q <= hi || S[q, j] == S[tab.n+q, j] == 0, 1:tab.n)
         else
             @test (lo, hi) == (tab.n+1, 0)
@@ -121,6 +125,12 @@ end
             @test bounds(t)[65] == (65, 65)
             apply!(t, SWAP(3, 65))
             @test bounds(t)[65] == (3, 65)
+            @test t.only_bounded_col == 65
+            apply!(t, SUM(4, 5))
+            @test bounds(t)[65] == (3, 65)
+            # Dropping column 1 moves the tracked last slot into its place.
+            dephase!(t, SinglePauli(1, 0, 1))
+            @test t.only_bounded_col == 1
             check_support_bounds(t)
         end
     end
