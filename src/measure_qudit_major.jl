@@ -77,6 +77,7 @@ end
 # The commutators `<g_i, op>` of the generators `1:length(comm)` of `b` into
 # `comm`, and the first generator with a nonzero one (0 if none).
 function _qm_first_anticommuting!(comm::AbstractVector, b::_QMBlock, op, d::Int)
+    isempty(comm) && return 0
     _qm_commutators!(comm, b, op, d)
     @inbounds for i in eachindex(comm)
         comm[i] != 0 && return i
@@ -138,7 +139,7 @@ function _measure_qm!(rng::Random.AbstractRNG, tab::AbstractTableau, L::QuditMaj
     if tab.storephase
         _phase(tab)[pivot] = _measured_generator_phase(t, kop, d)
     end
-    _on_noncommuting_col_updated!(tab, L, pivot)
+    _on_noncommuting_col_updated!(tab, L, pivot, opc)
 
     _qm_absorb_pivot!(tab, L, pivot, pu, div)
 

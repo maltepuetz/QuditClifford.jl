@@ -525,16 +525,23 @@ function _bit_measure_commuting!(rng::Random.AbstractRNG, tab::_BitTableau, L::T
 
     ws = tab.word_workspace
     _bit_pack_operand!(ws, opc, n)
+    # Whether the coefficients are known to reproduce `op` without a residual.
+    exact = true
     if _bit_span_needs_solve(tab)
         # The generator basis stays as it is; the solve overwrites res_workspace.
-        _span_coeffs_keep_basis!(tab, L, op)
+        # The local solve (src/span_decomposition.jl) leaves word_workspace
+        # alone and, when it succeeds, has checked its coefficients. The full
+        # solve's are only candidates: raw generators built with check=false
+        # may be dependent, so they are checked against the residual below.
+        exact = _local_span_coeffs!(tab, L, op)
+        exact || _span_coeffs_keep_basis!(tab, L, op)
         _bit_coeffs_to_mask!(ws, tab.c_workspace, m)
     else
         _bit_coeff_mask!(tab, L, opc)
     end
     # A pure state's generators span `op`, which commutes with them, so its
     # coefficients are exact without a residual.
-    if m == n && _bit_pure_phase_only(L)
+    if m == n && exact && _bit_pure_phase_only(L)
         return _deterministic_outcome(_qm_bit_mask_product_phase!(tab, L), kop, 2)
     end
     in_span, kacc = _bit_residual_phase!(tab, L)
