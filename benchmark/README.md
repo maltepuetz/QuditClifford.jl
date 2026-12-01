@@ -471,3 +471,39 @@ somewhere to live plus a baseline to keep valid across refactors. The
 same-runner A/B answers the question that actually blocks a merge — "did this
 change make anything slower" — with no stored state at all. Meaningful absolute
 numbers need fixed hardware; that is a separate decision.
+
+## Timing a 1D measurement circuit
+
+Run `measurement_bounds.jl` outside the CI suite. Use the same Julia binary,
+Manifest, CPU, checkpoint and driver for both revisions. For example, on Linux
+with CPU 4 available, create an equilibrated packed-qubit checkpoint and time
+a qudit-major trajectory. Replace the project path with each checkout in turn.
+
+```sh
+julia -t1 -O2 --startup-file=no --project=. benchmark/measurement_bounds.jl open 2 qudit 4096 /tmp/ising.bin prepare 1
+taskset -c 4 julia -t1 -O2 --startup-file=no --project=. benchmark/measurement_bounds.jl open 2 qudit 4096 /tmp/ising.bin draw
+```
+
+The positional arguments are circuit (`open` or `ring`), prime dimension
+(2 or 3 for open, 2 for ring), layout (`generator` or `qudit`), number of
+sites, checkpoint path, mode and seed. `prepare` starts from an X product
+state and saves the logical generators and RNG after 4L steps by default.
+Pass a final step count to change the preparation length. Using `-` as the
+input path starts a run from the X product state. A saved checkpoint supplies
+its own RNG.
+
+One step is 2L calls to public `measure!`. The open circuit chooses between a
+uniform single-site X and a uniform open-bond Z†Z with equal probability.
+The periodic circuit chooses a Majorana/Fendley term with probability 0.688
+and otherwise chooses X or a bond. Wrapping terms include the parity string.
+All runs use pure stabilizer tableaux with phases off, packed bits at d=2 and
+UInt8 entries at d=3.
+
+`draw` includes event selection, Pauli construction, outcome sampling and all
+tableau updates. `replay` generates the live event sequence before timing and
+draws only measurement outcomes during timing. Each run warms for 64 steps,
+times six consecutive 20-step windows and reports the last five in ms/step.
+Compare the final matrix SHA-256 and next RNG value across revisions within
+each mode. `audit` additionally hashes every outcome and reports exact mean
+generator width and, when available, the ratio of cached to exact widths at
+window boundaries. Keep its extra scans outside timing.
