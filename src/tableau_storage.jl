@@ -85,7 +85,8 @@ end
 # would reach `_preset_tableau` as a bare `DataType`. That call is then
 # resolved at run time, and verifying it made loading the package 1.9 s
 # slower (Julia 1.13). `_with_default_eltype` calls `f` once per branch
-# instead, each time with a type inference knows.
+# instead, each time with a type inference knows. `_preset_tableau` and
+# `_matrix_tableau` resolve the sentinel on their first line.
 struct _DefaultEltype end
 
 @inline function _with_default_eltype(f::F, d::Int) where {F}
@@ -381,6 +382,9 @@ end
 function _preset_tableau(::Type{T}, ::Type{E}, d::Int, n::Int, state::Symbol, basis,
                          storephase::Bool, inversemod::InverseMod,
                          layout::Symbol) where {T<:AbstractTableau, E}
+    E === _DefaultEltype && return _with_default_eltype(d) do E2
+        _preset_tableau(T, E2, d, n, state, basis, storephase, inversemod, layout)
+    end
     n >= 0 || throw(ArgumentError("n must be nonnegative, got $n"))
     _check_eltype(E, d)
     _check_layout(layout)
@@ -393,26 +397,6 @@ end
 
 # The raw-matrix constructors of both tableau types: the tableau of type `T`
 # with storage `E` holding the generators of `tableau`, stacked
-Base.@constprop :aggressive function _preset_tableau(::Type{T}, ::Type{_DefaultEltype}, d::Int,
-                                                     n::Int, state::Symbol, basis,
-                                                     storephase::Bool, inversemod::InverseMod,
-                                                     layout::Symbol) where {T<:AbstractTableau}
-    return _with_default_eltype(d) do E
-        _preset_tableau(T, E, d, n, state, basis, storephase, inversemod, layout)
-    end
-end
-
-Base.@constprop :aggressive function _matrix_tableau(::Type{T}, ::Type{_DefaultEltype}, d::Int,
-                                                     tableau::AbstractMatrix{<:Integer},
-                                                     m::Union{Int,Nothing},
-                                                     storephase::Union{Bool,Nothing},
-                                                     inversemod::InverseMod, check::Bool,
-                                                     layout::Symbol) where {T<:AbstractTableau}
-    return _with_default_eltype(d) do E
-        _matrix_tableau(T, E, d, tableau, m, storephase, inversemod, check, layout)
-    end
-end
-
 # generator-major or transposed (`_infer_tableau_shape`): entries reduced mod
 # `d`, phases mod `phase_modulus(d)`, columns `m+1:n` zero, checked with
 # `check`, and for a `DestabilizerTableau` with the destabilizers and
@@ -421,6 +405,9 @@ function _matrix_tableau(::Type{T}, ::Type{E}, d::Int, tableau::AbstractMatrix{<
                          m::Union{Int,Nothing}, storephase::Union{Bool,Nothing},
                          inversemod::InverseMod, check::Bool,
                          layout::Symbol) where {T<:AbstractTableau, E}
+    E === _DefaultEltype && return _with_default_eltype(d) do E2
+        _matrix_tableau(T, E2, d, tableau, m, storephase, inversemod, check, layout)
+    end
     _check_eltype(E, d)
     _check_layout(layout)
     m !== nothing && m < 0 && throw(ArgumentError("m must satisfy 0 ≤ m ≤ n."))
