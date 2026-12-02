@@ -160,7 +160,12 @@ and return whether `op` is in the span of active stabilizer generators.
 end
 
 # The residual and in-span test for coefficients already in `c_workspace`.
-@inline function _in_span_from_coeffs!(tab::AbstractTableau, L::TableauLayout, op)
+# Qudit-major unpacked storage has a column kernel (src/span_qudit_major.jl)
+# that stops at the first qudit where the residual is nonzero.
+@inline _in_span_from_coeffs!(tab::AbstractTableau, L::TableauLayout, op) =
+    _in_span_generic!(tab, L, op)
+
+@inline function _in_span_generic!(tab::AbstractTableau, L::TableauLayout, op)
     residual_from_coeffs!(tab, L, op)
 
     n = tab.n
@@ -175,9 +180,13 @@ end
     phase_exponent_from_coeffs!(tab::AbstractTableau, L::TableauLayout)
 
 Compute the phase exponent of `Q = ∏_j g_j^{c[j]}` from `tab.c_workspace`,
-where `g_j` are active stabilizer generators.
+where `g_j` are active stabilizer generators. Qudit-major unpacked storage
+has a column kernel (src/span_qudit_major.jl).
 """
-@inline function phase_exponent_from_coeffs!(tab::AbstractTableau, L::TableauLayout)
+@inline phase_exponent_from_coeffs!(tab::AbstractTableau, L::TableauLayout) =
+    _phase_exponent_generic!(tab, L)
+
+@inline function _phase_exponent_generic!(tab::AbstractTableau, L::TableauLayout)
     n = tab.n
     m = tab.m
     d = tab.d
