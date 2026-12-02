@@ -41,7 +41,10 @@
 # counted mod 2 as `b & (strict prefix parity of a)`, the prefix parity
 # carried from word to word (the last carry is the parity of `a`). When few
 # mask words are nonzero only those are visited, listed in `zacc_workspace`
-# (`_bit_span_sparse_cut`).
+# (`_bit_span_sparse_cut`). Qudit-major stops after the first word of qudits
+# with a nonzero residual bit: the operand is out of span, and columns 3-4
+# hold the residual up to that word (the operand after it), which is all the
+# append hook reads.
 #
 # A pure state (`m = n`) needs no residual: its generators span every Pauli
 # that commutes with them, which `measure!` has established by then and
@@ -57,8 +60,10 @@
 # The append hook of a `DestabilizerTableau` then reuses the columns: the
 # residual gives the qudit of the unit vector `e`, the new dual
 # `v = e ⊻ ⊕_{j: ⟨e, S_j⟩ = 1} D_j` is built in columns 3 (X) and 4 (Z),
-# qudit-major with the pairings in column 1, and `_orthogonalize_duals!` uses
-# column 2 qudit-major. Its support goes to `zacc_workspace` qudit-major.
+# qudit-major with the pairings in column 1 (their nonzero words listed in
+# `zacc_workspace`, as for the residual), and `_orthogonalize_duals!` uses
+# column 2 qudit-major. Its support then replaces the list in
+# `zacc_workspace` qudit-major.
 #
 # A packed qudit-major `canonicalize!` overwrites all four columns, so
 # `_expect_int!` canonicalizes a `StabilizerTableau` before anything is put
@@ -418,7 +423,6 @@ function _qm_bit_residual_phase!(ws::Matrix{UInt64}, b::_QMBits,
     end
     sparse = nz <= cut
     cr = UInt64(0)
-    bad = UInt64(0)
     @inbounds for wq in 1:_nwords(n)
         q0 = (wq - 1) << _WORD_SHIFT
         rxw = UInt64(0)
@@ -442,10 +446,12 @@ function _qm_bit_residual_phase!(ws::Matrix{UInt64}, b::_QMBits,
         rzw ⊻= ws[wq, 4]
         ws[wq, 3] = rxw
         ws[wq, 4] = rzw
-        bad |= rxw | rzw
+        # Out of span: the words after this one keep the operand, and the
+        # append hook reads the residual only up to its first nonzero bit.
+        (rxw | rzw) == 0 || return false, 0
     end
     kacc = P === nothing ? 0 : (_bit_mask_phase(ws, P, m) + 2 * (count_ones(cr) & 1)) & 3
-    return bad == 0, kacc
+    return true, kacc
 end
 
 @inline _bit_residual_phase!(tab::_BitTableau, L::GeneratorMajor) =
@@ -556,7 +562,7 @@ function _bit_measure_commuting!(rng::Random.AbstractRNG, tab::_BitTableau, L::T
     newcol = m + 1
     tab.m = newcol
     _set_support!(tab, newcol, _operand_bounds(tab, op))
-    set_operator!(tab, L, newcol, op)
+    _set_appended_operator!(tab, L, newcol, op)
     if tab.storephase
         _phase(tab)[newcol] = _measured_generator_phase(t, kop, 2)
     end
@@ -644,8 +650,17 @@ end
 
 # Qudit-major, the pairings `t` over the old generators are the words of
 # column `q` of the generators (column 1 of word_workspace), and each bit of
-# `v` is the parity of a dual column under that mask.
-function _bit_after_append!(tab::_BitDestab, L::QuditMajor, newcol::Int, op::_BitOperand)
+# `v` is the parity of a dual column under that mask. Only the nonzero mask
+# words are visited when at most `cut` are nonzero (`_bit_span_sparse_cut`;
+# `nwm` for always, -1 for never), none when the mask is empty (then v = e),
+# and only the bits of `v` that are set are written into row `newcol` of the
+# duals, which is zeroed capacity. Every choice gives the same result.
+_bit_after_append!(tab::_BitDestab, L::QuditMajor, newcol::Int, op::_BitOperand) =
+    _qm_bit_after_append!(tab, L, newcol, op,
+                          _bit_span_sparse_cut(_nwords(newcol - 1), false))
+
+function _qm_bit_after_append!(tab::_BitDestab, L::QuditMajor, newcol::Int, op::_BitOperand,
+                               cut::Int)
     ws = tab.word_workspace
     n = tab.n
     m = newcol - 1
@@ -661,14 +676,27 @@ function _bit_after_append!(tab::_BitDestab, L::QuditMajor, newcol::Int, op::_Bi
         ws[w, 1] = T[w, q]
     end
     nwm == 0 || (@inbounds ws[nwm, 1] &= _tail_mask(m))
+    # The nonzero mask words, in zacc_workspace until the sites replace them.
+    list = tab.zacc_workspace
+    nz = 0
+    @inbounds for w in 1:nwm
+        if ws[w, 1] != 0
+            nz += 1
+            list[nz] = w
+        end
+    end
+    sparse = nz <= cut
     @inbounds for wq in 1:_nwords(n)
         k0 = (wq - 1) << _WORD_SHIFT
         vxw = UInt64(0)
         vzw = UInt64(0)
-        for o in 0:(min(_WORD_BITS, n - k0) - 1)
-            vx, vz = _qm_bit_residual_column(dx, dz, ws, k0 + o + 1, nwm)
-            vxw |= _bit_parity(vx) << o
-            vzw |= _bit_parity(vz) << o
+        if nz > 0
+            for o in 0:(min(_WORD_BITS, n - k0) - 1)
+                vx, vz = sparse ? _qm_bit_residual_column(dx, dz, ws, k0 + o + 1, list, nz) :
+                                  _qm_bit_residual_column(dx, dz, ws, k0 + o + 1, nwm)
+                vxw |= _bit_parity(vx) << o
+                vzw |= _bit_parity(vz) << o
+            end
         end
         ws[wq, 3] = vxw
         ws[wq, 4] = vzw
@@ -680,15 +708,18 @@ function _bit_after_append!(tab::_BitDestab, L::QuditMajor, newcol::Int, op::_Bi
     sites = tab.zacc_workspace
     ns = 0
     wn, on = _word_index(newcol), _bit_offset(newcol)
-    clr = ~(UInt64(1) << on)
-    @inbounds for k in 1:n
-        vx = _wordbit(ws, k, 3)
-        vz = _wordbit(ws, k, 4)
-        dx[wn, k] = (dx[wn, k] & clr) | (vx << on)
-        dz[wn, k] = (dz[wn, k] & clr) | (vz << on)
-        if (vx | vz) != 0
+    @inbounds for wq in 1:_nwords(n)
+        vxw = ws[wq, 3]
+        vzw = ws[wq, 4]
+        r = vxw | vzw
+        while r != 0
+            o = trailing_zeros(r)
+            k = ((wq - 1) << _WORD_SHIFT) + o + 1
+            dx[wn, k] |= ((vxw >> o) & UInt64(1)) << on
+            dz[wn, k] |= ((vzw >> o) & UInt64(1)) << on
             ns += 1
             sites[ns] = k
+            r &= r - UInt64(1)
         end
     end
 

@@ -1131,9 +1131,16 @@ bt_ws_bit(ws, q, c) = Int((ws[(q - 1) >> 6 + 1, c] >> ((q - 1) & 63)) & UInt64(1
                 else
                     in_span, k = bt_QC._gm_bit_residual_phase!(ws, stab, P, m)
                 end
-                ok &= in_span == in_ref && k == k_ref
-                ok &= [bt_ws_bit(ws, q, 3) for q in 1:n] == res_ref[1:n] &&
-                      [bt_ws_bit(ws, q, 4) for q in 1:n] == res_ref[(n + 1):(2n)]
+                # Out of span, the qudit-major kernel stops after the first
+                # word of qudits with a nonzero residual bit, without a phase.
+                ok &= in_span == in_ref && (k == k_ref || (L === QM && !in_span && k == 0))
+                nr = n
+                if L === QM && !in_ref
+                    qf = findfirst(q -> res_ref[q] != 0 || res_ref[n + q] != 0, 1:n)
+                    nr = min(n, 64 * cld(qf, 64))
+                end
+                ok &= [bt_ws_bit(ws, q, 3) for q in 1:nr] == res_ref[1:nr] &&
+                      [bt_ws_bit(ws, q, 4) for q in 1:nr] == res_ref[(n + 1):(n + nr)]
                 ok &= (in_span, k) == bt_QC._bit_residual_phase!(
                     (bt_QC._bit_pack_operand!(ws, opc, n); bt_QC._bit_coeff_mask!(t, L, opc); t), L)
                 # The phase alone, as a pure state takes it.

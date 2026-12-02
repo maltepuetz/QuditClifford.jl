@@ -4,7 +4,8 @@ using Random
 include(joinpath(@__DIR__, "env_switch.jl"))
 
 # The qudit-major span kernels (src/span_qudit_major.jl: the in-span test, the
-# phase exponent and the append hook of a DestabilizerTableau) against
+# phase exponent and the append hook of a DestabilizerTableau) and the packed
+# qudit-major append hook (src/span_decomposition_bits.jl) against
 # generator-major: after every `expect_int!`, `measure!`, gate and `reset!`,
 # both tableau types, every element type, with and without phases. Then each
 # internal path forced through the kernels' cutoff arguments against the
@@ -161,6 +162,26 @@ function sq_append!(t, op, outcome, div)
     return t
 end
 
+# The same on a packed qudit-major DestabilizerTableau, with the cutoff `cut`
+# of `_qm_bit_after_append!`.
+function sq_bit_append!(t, op, outcome, cut)
+    L = SQ_QM
+    kop = SQ._measurement_phase(t, op, outcome, 1)
+    opc = SQ._commutation_operand!(t, op)
+    ws = t.word_workspace
+    SQ._bit_pack_operand!(ws, opc, t.n)
+    SQ._bit_coeff_mask!(t, L, opc)
+    first(SQ._bit_residual_phase!(t, L)) && error("operand in span")
+    newcol = t.m + 1
+    t.m = newcol
+    SQ._set_support!(t, newcol, SQ._operand_bounds(t, op))
+    SQ._set_appended_operator!(t, L, newcol, op)
+    t.storephase && (SQ._phase(t)[newcol] = SQ._measured_generator_phase(outcome, kop, 2))
+    SQ._qm_bit_after_append!(t, L, newcol, opc, cut)
+    t.iscanonical = false
+    return t
+end
+
 # The k nonzero coefficients among generators 1:m.
 sq_nonzero(t) = count(!iszero, view(t.c_workspace, 1:t.m))
 
@@ -226,7 +247,6 @@ end
     hit(k) = (hits[k] = get(hits, k, 0) + 1)
     seed = 0
     for (d, E) in SQ_CASES, storephase in (false, true), kind in (:mixed, :local), n in (40, 70)
-        E === Bits && continue
         seed += 1
         g = sq_fixture(DestabilizerTableau, d, E, storephase, kind, n, 3000 + seed)
         rng = Xoshiro(seed)
@@ -243,11 +263,19 @@ end
             ref = copy(g)
             measure!(Xoshiro(1), ref, op; outcome = o, phase_policy = 1)
             q = qudit_major!(copy(g))
-            for div in (1, typemax(Int))
-                a = sq_append!(copy(q), op, o, div)
-                ok &= sq_same(a, ref)
+            if E === Bits
+                nwm = SQ._nwords(g.m)
+                for cut in (nwm, -1, SQ._bit_span_sparse_cut(nwm, false))
+                    a = sq_bit_append!(copy(q), op, o, cut)
+                    ok &= sq_same(a, ref)
+                end
+            else
+                for div in (1, typemax(Int))
+                    a = sq_append!(copy(q), op, o, div)
+                    ok &= sq_same(a, ref)
+                end
+                SQ._qm_span_fits(d, n) || hit(:fallback)
             end
-            SQ._qm_span_fits(d, n) || hit(:fallback)
             # The pairings the hook saw: column qf of the generators, qf the
             # first qudit of the generic residual.
             c = copy(g)
@@ -259,13 +287,13 @@ end
             S = stabilizer_matrix(g)
             npair = count(j -> (res[qf] != 0 ? S[qf, j] : S[n + qf, j]) != 0, 1:g.m)
             pairs = npair == 0 ? :no_pairing : npair <= g.m ÷ 8 ? :few_pairings : :many_pairings
-            hit(pairs)
+            hit(E === Bits ? Symbol(:bit_, pairs) : pairs)
             measure!(Xoshiro(1), g, op; outcome = o, phase_policy = 1)
             ok || (@error "append differs" d E storephase kind n trial; break)
         end
         @test ok
     end
-    for key in (:no_pairing, :few_pairings, :many_pairings)
+    for key in (:no_pairing, :few_pairings, :many_pairings, :bit_no_pairing, :bit_many_pairings)
         @test get(hits, key, 0) > 0
     end
     Sys.WORD_SIZE == 64 && @test get(hits, :fallback, 0) > 0
