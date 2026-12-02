@@ -8,8 +8,9 @@
 #   QC_BENCH_PROFILE  `default` (under 2 h on one core) or `quick` (under 10 min);
 #                     sets the defaults of the variables below
 #   QC_BENCH_LAYOUTS  `generator,qudit`
-#   QC_BENCH_ELTYPES  `default,Bits`: the default element type of each `d`, and
-#                     packed bits (used at `d = 2` only)
+#   QC_BENCH_ELTYPES  `unpacked,Bits`: the narrowest integer type that holds
+#                     `d` (`UInt8` at `d = 2`), and packed bits (used at
+#                     `d = 2` only)
 #   QC_BENCH_DS       `2,3,5,31`
 #   QC_BENCH_NS       sizes, see `PROFILES`
 #   QC_BENCH_TYPES    `Stab,Destab`
@@ -49,7 +50,7 @@ const ALL_OPS = ("gate1", "gate2", "apply_dense4", "brickwork", "monitored_p05",
                  "stabilizer_matrix")
 
 const LAYOUTS = Symbol.(envlist("QC_BENCH_LAYOUTS", "generator,qudit"))
-const ELTYPES = envlist("QC_BENCH_ELTYPES", "default,Bits")
+const ELTYPES = envlist("QC_BENCH_ELTYPES", "unpacked,Bits")
 const DS = parse.(Int, envlist("QC_BENCH_DS", "2,3,5,31"))
 const NS = parse.(Int, envlist("QC_BENCH_NS", P.ns))
 const TYPES = filter(t -> t[2] in envlist("QC_BENCH_TYPES", "Stab,Destab"),
@@ -58,7 +59,7 @@ const OPS = envlist("QC_BENCH_OPS", join(ALL_OPS, ','))
 const BUDGET_NS = 1e9 * parse(Float64, get(ENV, "QC_BENCH_BUDGET", P.budget))
 foreach(op -> op in ALL_OPS || error("unknown row $op; rows: $(join(ALL_OPS, ", "))"), OPS)
 foreach(l -> l in (:generator, :qudit) || error("unknown layout $l"), LAYOUTS)
-foreach(e -> e in ("default", "Bits") || error("QC_BENCH_ELTYPES takes default and Bits, got $e"), ELTYPES)
+foreach(e -> e in ("unpacked", "Bits") || error("QC_BENCH_ELTYPES takes unpacked and Bits, got $e"), ELTYPES)
 
 const OUT = isempty(ARGS) ? "storage_benchmark.csv" : ARGS[1]
 const RANDSTATE_NMAX = P.randstate_nmax
@@ -301,7 +302,8 @@ function main()
         print(stdout, "writing ", OUT, "\n")
         for d in DS, n in NS, (T, tn) in TYPES, e in ELTYPES, layout in LAYOUTS
             e == "Bits" && d != 2 && continue
-            eltype = e == "Bits" ? Bits : nothing
+            # `Bits` is the default at d = 2, so the unpacked type is named there.
+            eltype = e == "Bits" ? Bits : d == 2 ? UInt8 : nothing
             @printf("%s d=%d n=%d %s %s  (t = %d s)\n", tn, d, n, layout, e, round(Int, time() - t0))
             flush(stdout)
             run_case!(io, T, tn, layout, eltype, d, n)

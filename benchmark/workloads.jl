@@ -1634,17 +1634,21 @@ end
 
 # ------------------------------------------------------------ storage kinds
 #
-# The spine runs every tableau in the shipped storage: generator-major, one
-# byte per entry. Packed `Bits` storage (d = 2) and the qudit-major layout
-# have kernels of their own, which these rows time.
+# The spine runs every tableau in the shipped storage: qudit-major, packed
+# `Bits` at d = 2 and one byte per entry otherwise. These rows time the gate,
+# measurement and canonicalization kernels of every storage, so the
+# generator-major and unpacked d = 2 kernels, which the spine never reaches,
+# stay covered. The rows of the shipped storage keep their keys.
 
 """
 The storage configurations of [`storage_group`](@ref), as
-`(name, d, keywords)`: packed generator-major at d = 2, unpacked qudit-major at
-d = 2 and 3, and packed qudit-major at d = 2. The keywords go to the tableau
+`(name, d, keywords)`: unpacked generator-major and qudit-major at d = 2 and
+3, and packed storage in both layouts at d = 2. The keywords go to the tableau
 constructor.
 """
 const STORAGE_KINDS = (
+    ("UInt8/generator-major", 2, (eltype = :UInt8, layout = :generator)),
+    ("UInt8/generator-major", 3, (eltype = :UInt8, layout = :generator)),
     ("Bits/generator-major", 2, (eltype = :Bits, layout = :generator)),
     ("UInt8/qudit-major", 2, (eltype = :UInt8, layout = :qudit)),
     ("UInt8/qudit-major", 3, (eltype = :UInt8, layout = :qudit)),

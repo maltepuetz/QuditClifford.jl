@@ -2,9 +2,9 @@ using QuditClifford
 using Test
 using Aqua
 
-# The shipped defaults: generator-major, and `UInt8` entries at d = 2.
-@test QuditClifford._DEFAULT_LAYOUT[] === :generator
-@test QuditClifford._default_qubit_eltype() === QuditClifford._default_eltype(2) === UInt8
+# The shipped defaults: qudit-major, and packed `Bits` at d = 2.
+@test QuditClifford._DEFAULT_LAYOUT[] === :qudit
+@test QuditClifford._default_qubit_eltype() === QuditClifford._default_eltype(2) === Bits
 
 # QC_TEST_LAYOUT and QC_TEST_ELTYPE: the default layout and the default element
 # type at d = 2.

@@ -202,7 +202,7 @@ of a state after 64 monitored layers, qubits are about three times faster than
 `d = 3` on bytes, and bytes are about five times faster than `eltype = Int`
 at `d = 3` and eight times at `d = 31`. The workspaces are allocated with the
 tableau, so the calls themselves do not allocate. For qubits the workspace is
-`2n × n` bits: about a tenth of a default `UInt8` `StabilizerTableau` (a
+`2n × n` bits: about a tenth of a `UInt8` `StabilizerTableau` (a
 twentieth with destabilizers), and a third to a half of a packed one; for
 other `d` the workspace holds `2n × n` entries, as many as the stabilizer
 storage.

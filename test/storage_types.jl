@@ -10,6 +10,20 @@ isdefined(Main, :st_padding_zero) || include(joinpath(@__DIR__, "storage_helpers
     @test st_QC._default_eltype(2) === st_QC._default_qubit_eltype()
     @test st_QC._default_eltype.((3, 251, 257, 65521, 65537)) ==
           (UInt8, UInt8, UInt16, UInt16, Int)
+    # The constructors resolve the default per branch of `_with_default_eltype`,
+    # not through `_default_eltype`: both must agree, for presets and raw
+    # matrices, and a literal `d` must give a concrete tableau type.
+    for TT in (StabilizerTableau, DestabilizerTableau), d in (2, 3, 257, 65537)
+        E = d == 2 ? st_QC._default_qubit_eltype() : st_QC._default_eltype(d)
+        @test tableau_eltype(TT(d, 2)) === E
+        @test tableau_eltype(TT(d, [1 0; 0 1; 0 0; 0 0; 0 0])) === E
+        @test TT(d, 2; state = :ghz) == TT(d, 2; state = :ghz, eltype = E)
+    end
+    # `@inferred` calls with run-time arguments, so `d` is a literal inside
+    # a function.
+    @test isconcretetype(typeof(@inferred (n -> StabilizerTableau(3, n))(2)))
+    @test isconcretetype(typeof(@inferred (n -> DestabilizerTableau(257, n; state = :ghz))(2)))
+    @test isconcretetype(typeof(@inferred (M -> StabilizerTableau(65537, M))([1 0; 0 1; 0 0; 0 0; 0 0])))
     for TT in (StabilizerTableau, DestabilizerTableau)
         @test_throws ArgumentError TT(257, 2; eltype = UInt8)
         @test_throws ArgumentError TT(3, 2; eltype = st_OtherSigned)

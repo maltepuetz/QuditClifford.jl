@@ -67,8 +67,8 @@ end
 
 # The element type constructors use at d = 2 when no `eltype` keyword is given.
 # A constant function, so the default constructor infers a concrete tableau
-# type; the test suite may redefine it to run every d = 2 test on `Bits`.
-_default_qubit_eltype() = UInt8
+# type; the test suite may redefine it to run every d = 2 test on `UInt8`.
+_default_qubit_eltype() = Bits
 
 # The default storage element type for dimension `d`: `_default_qubit_eltype()`
 # at d = 2, otherwise the narrowest admissible one.
@@ -77,6 +77,22 @@ function _default_eltype(d::Int)
     _eltype_admissible(UInt8, d) && return UInt8
     _eltype_admissible(UInt16, d) && return UInt16
     return Int
+end
+
+# The `eltype` keyword's default value: "the default storage type for `d`".
+# The constructors do not take `_default_eltype(d)` as the default, because
+# its four possible results are more than inference keeps apart, so the type
+# would reach `_preset_tableau` as a bare `DataType`. That call is then
+# resolved at run time, and verifying it made loading the package 1.9 s
+# slower (Julia 1.13). `_with_default_eltype` calls `f` once per branch
+# instead, each time with a type inference knows.
+struct _DefaultEltype end
+
+@inline function _with_default_eltype(f::F, d::Int) where {F}
+    d == 2 && return f(_default_qubit_eltype())
+    _eltype_admissible(UInt8, d) && return f(UInt8)
+    _eltype_admissible(UInt16, d) && return f(UInt16)
+    return f(Int)
 end
 
 function _check_eltype(E::Type, d::Int)
@@ -377,6 +393,26 @@ end
 
 # The raw-matrix constructors of both tableau types: the tableau of type `T`
 # with storage `E` holding the generators of `tableau`, stacked
+Base.@constprop :aggressive function _preset_tableau(::Type{T}, ::Type{_DefaultEltype}, d::Int,
+                                                     n::Int, state::Symbol, basis,
+                                                     storephase::Bool, inversemod::InverseMod,
+                                                     layout::Symbol) where {T<:AbstractTableau}
+    return _with_default_eltype(d) do E
+        _preset_tableau(T, E, d, n, state, basis, storephase, inversemod, layout)
+    end
+end
+
+Base.@constprop :aggressive function _matrix_tableau(::Type{T}, ::Type{_DefaultEltype}, d::Int,
+                                                     tableau::AbstractMatrix{<:Integer},
+                                                     m::Union{Int,Nothing},
+                                                     storephase::Union{Bool,Nothing},
+                                                     inversemod::InverseMod, check::Bool,
+                                                     layout::Symbol) where {T<:AbstractTableau}
+    return _with_default_eltype(d) do E
+        _matrix_tableau(T, E, d, tableau, m, storephase, inversemod, check, layout)
+    end
+end
+
 # generator-major or transposed (`_infer_tableau_shape`): entries reduced mod
 # `d`, phases mod `phase_modulus(d)`, columns `m+1:n` zero, checked with
 # `check`, and for a `DestabilizerTableau` with the destabilizers and

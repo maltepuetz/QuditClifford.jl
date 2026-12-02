@@ -1,7 +1,7 @@
 """
-    DestabilizerTableau(d::Int, n::Int; state::Symbol=:mixed, basis=:Z, storephase::Bool=true, inversemod::InverseMod=PrecomputedInvMod(d), eltype::Type, layout::Symbol=:generator)
+    DestabilizerTableau(d::Int, n::Int; state::Symbol=:mixed, basis=:Z, storephase::Bool=true, inversemod::InverseMod=PrecomputedInvMod(d), eltype::Type, layout::Symbol=:qudit)
     DestabilizerTableau(d::Int, n::Int, state::Symbol; kwargs...)
-    DestabilizerTableau(d::Int, tableau::AbstractMatrix{<:Integer}; m::Union{Int,Nothing}=nothing, storephase::Union{Bool,Nothing}=nothing, inversemod::InverseMod=PrecomputedInvMod(d), check::Bool=true, eltype::Type, layout::Symbol=:generator)
+    DestabilizerTableau(d::Int, tableau::AbstractMatrix{<:Integer}; m::Union{Int,Nothing}=nothing, storephase::Union{Bool,Nothing}=nothing, inversemod::InverseMod=PrecomputedInvMod(d), check::Bool=true, eltype::Type, layout::Symbol=:qudit)
 
 Construct a destabilizer tableau for an `n`-qudit *stabilizer density operator*
 (mixed-state stabilizer formalism).
@@ -48,12 +48,13 @@ without first canonicalizing the stabilizer generators.
 - `eltype::Type`: Element type of the stored X and Z exponents of the
   stabilizers and destabilizers: `UInt8` for `d ≤ 251`, `UInt16` for
   `d ≤ 65521`, `Int` for every `d`, or [`Bits`](@ref) for packed storage at
-  `d = 2` only. The default is the narrowest of these that holds `d`. Another
+  `d = 2` only. The default is `Bits` at `d = 2` and otherwise the narrowest
+  integer type that holds `d`. Another
   type, or one too narrow for `d`, throws an `ArgumentError`. The choice
   affects memory and speed only: every result, and every matrix the tableau
   returns, is the same `Int` value in each element type. Phases are stored as
   `Int`, or as two bit planes with `eltype = Bits`.
-- `layout::Symbol=:generator`: Storage layout of the X and Z blocks of the
+- `layout::Symbol=:qudit`: Storage layout of the X and Z blocks of the
   stabilizers and destabilizers: `:generator` (generator `j` in column `j`) or
   `:qudit` (generator `j` in row `j`); any other symbol throws an
   `ArgumentError`. It affects speed only and is independent of the orientation
@@ -163,7 +164,7 @@ Base.@constprop :aggressive function DestabilizerTableau(d::Int, n::Int;
     basis=:Z,
     storephase::Bool=true,
     inversemod::T=PrecomputedInvMod(d),
-    eltype::Type{E}=_default_eltype(d),
+    eltype::Type{E}=_DefaultEltype,
     layout::Symbol=_DEFAULT_LAYOUT[],
 ) where {T<:InverseMod, E}
     return _preset_tableau(DestabilizerTableau, eltype, d, n, state, basis, storephase, inversemod,
@@ -177,7 +178,7 @@ Base.@constprop :aggressive function DestabilizerTableau(d::Int, tableau::Abstra
     storephase::Union{Bool,Nothing}=nothing,
     inversemod::T=PrecomputedInvMod(d),
     check::Bool=true,
-    eltype::Type{E}=_default_eltype(d),
+    eltype::Type{E}=_DefaultEltype,
     layout::Symbol=_DEFAULT_LAYOUT[],
 ) where {T<:InverseMod, E}
     return _matrix_tableau(DestabilizerTableau, eltype, d, tableau, m, storephase, inversemod, check,

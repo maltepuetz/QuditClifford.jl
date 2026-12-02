@@ -16,7 +16,7 @@ Destabilizer Tableau:
     Qudit dimension:  d = 2
     Number of Qudits: n = 4
     Generators:       m = 4
-    Storage:          generator-major, UInt8
+    Storage:          qudit-major, Bits
     Tableau:
      Stabilizers:
      -- X --   -- Z --

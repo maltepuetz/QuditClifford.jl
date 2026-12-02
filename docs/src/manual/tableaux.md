@@ -49,7 +49,7 @@ Stabilizer Tableau:
     Qudit dimension:  d = 3
     Number of Qudits: n = 3
     Generators:       m = 3
-    Storage:          generator-major, UInt8
+    Storage:          qudit-major, UInt8
     Tableau:
      - X -   - Z -
      1 1 1 | 0 0 0 | 0
@@ -61,7 +61,7 @@ Stabilizer Tableau:
     Qudit dimension:  d = 3
     Number of Qudits: n = 3
     Generators:       m = 3
-    Storage:          generator-major, UInt8
+    Storage:          qudit-major, UInt8
     Tableau:
      - X -   - Z -
      1 0 0 | 0 0 0 | 0
@@ -152,18 +152,21 @@ form, `reset!(tab, sites)`, is a channel and is described in
 
 ## Storage
 
-A tableau stores its X and Z exponents in an integer type chosen from `d`,
-set by the `eltype` keyword of both constructors. The default is the narrowest
-type that holds every entry:
+A tableau stores its X and Z exponents in a type chosen from `d`, set by the
+`eltype` keyword of both constructors. The default is packed bits for qubits
+(see [Packed qubit storage](@ref)) and otherwise the narrowest integer type
+that holds every entry:
 
 | `d`                  | default `eltype` |
 |:---------------------|:-----------------|
-| `d ≤ 251`            | `UInt8`          |
+| `d = 2`              | `Bits`           |
+| `2 < d ≤ 251`        | `UInt8`          |
 | `251 < d ≤ 65521`    | `UInt16`         |
 | `d > 65521`          | `Int`            |
 
 `eltype = Int` is accepted for every `d` and is the reference the narrow types
-are tested against; `UInt16` may also be chosen for `d ≤ 251`. Every result is
+are tested against; `UInt16` may also be chosen for `d ≤ 251`, and `UInt8` at
+`d = 2`. Every result is
 identical in each element type: outcomes, expectation values, entropies and
 the matrices returned by [`stabilizer_matrix`](@ref) and
 [`destabilizer_matrix`](@ref) are the same `Int` values, and `==` and `hash`
@@ -179,7 +182,7 @@ Stabilizer Tableau:
     Qudit dimension:  d = 257
     Number of Qudits: n = 2
     Generators:       m = 0
-    Storage:          generator-major, UInt16
+    Storage:          qudit-major, UInt16
     Mixed tableau (m < n generators):
      (no generators; maximally mixed on the full space)
 
@@ -210,8 +213,8 @@ and the padding of the generator blocks adds the rest, most of it at small
 
 At `d = 2`, `eltype = Bits` stores the X and Z blocks of a tableau as packed
 bits, 64 to a `UInt64` word, in either layout and for both tableau types. It is
-legal only at `d = 2`; any other `d` throws an `ArgumentError`. The default
-stays `UInt8`.
+the default at `d = 2` and legal only there; any other `d` throws an
+`ArgumentError`. Pass `eltype = UInt8` for one byte per entry.
 
 Every result is identical to the `UInt8` tableau's: generators, phases, `m`,
 measurement outcomes drawn from the same `rng`, entropies and the matrices
@@ -283,22 +286,22 @@ packed tableau allocates about its final size.
   qudit-major as for `UInt8`, but [`dephase!`](@ref), [`traceout!`](@ref) and
   [`reset!`](@ref) are 2.5–10 times slower qudit-major.
 
-`UInt8` remains the default until a benchmark round on the target machines
-decides otherwise. `benchmark/storage/README.md` describes the benchmark.
+`benchmark/storage/README.md` describes the benchmark that compares the
+storage types and layouts on a given machine.
 
 ## Storage layout
 
 The generators of a tableau are stored in one of two layouts, which differ in
 which exponents are contiguous in memory:
 
-- **Generator-major** (`:generator`, the default): the exponents of one
+- **Generator-major** (`:generator`): the exponents of one
   generator across all qudits are contiguous. Operations that touch a few
   generators, such as the row operations of a measurement, read short runs.
-- **Qudit-major** (`:qudit`): the exponents of one qudit across all generators
-  are contiguous. A gate on qudits `i` and `j` combines two such columns, so it
+- **Qudit-major** (`:qudit`, the default): the exponents of one qudit across
+  all generators are contiguous. A gate on qudits `i` and `j` combines two such columns, so it
   runs over two contiguous vectors with SIMD lanes along the generators.
 
-The `layout` keyword of every constructor selects the layout, `:generator` by
+The `layout` keyword of every constructor selects the layout, `:qudit` by
 default. [`qudit_major!`](@ref) and [`generator_major!`](@ref) switch an
 existing tableau in place, and [`tableau_layout`](@ref) returns `:generator` or
 `:qudit`. `show` prints the layout on its `Storage` line. No operation leaves
@@ -312,8 +315,8 @@ across layouts.
 
 A switch transposes each `n × n` block inside its existing array and allocates
 nothing. It costs about one transpose of each block: two for a
-[`StabilizerTableau`](@ref), four for a [`DestabilizerTableau`](@ref). With the
-default `UInt8` entries at `n = 2048` that is about 1.6 ms and 3.3 ms on an
+[`StabilizerTableau`](@ref), four for a [`DestabilizerTableau`](@ref). With
+`UInt8` entries at `n = 2048` that is about 1.6 ms and 3.3 ms on an
 Apple M3 Pro, cheap next to a phase of many gates.
 
 Which layout is faster depends on the operation. On the same machine with
@@ -343,13 +346,14 @@ unpacked entries and stored phases, for `n` from 1023 to 2049 and
   `==` of two qudit-major tableaux whose generators agree entry for entry
   takes the generator-major time.
 
-Keep the default generator-major layout unless a phase of the computation is
-dominated by gates and measurements, and switch at the phase boundaries. For
-example, run the measurement-only evolution qudit-major, switch back, and
-compute [`entanglement_profile`](@ref) generator-major:
+Keep the default qudit-major layout unless a phase of the computation is
+dominated by operations that are faster generator-major, and switch at the
+phase boundaries. For example, run the measurement-only evolution
+qudit-major, switch, and compute [`entanglement_profile`](@ref)
+generator-major:
 
 ```jldoctest layout
-julia> tab = DestabilizerTableau(3, 6; state = :ghz, layout = :qudit);
+julia> tab = DestabilizerTableau(3, 6; state = :ghz);
 
 julia> measure!(tab, SinglePauli(3, 1, 0); outcome = 0);
 
