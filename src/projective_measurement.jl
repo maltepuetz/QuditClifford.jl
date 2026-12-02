@@ -114,6 +114,12 @@ end
     return NPauli(qudits, map(x -> mod(x, d), xs), map(z -> mod(z, d), zs))
 end
 
+@inline function _commutation_operand!(::_BitTableau, op::_BuiltinFewQuditPauli)
+    qudits, xs, zs, _ = _few_qudit_pauli_data(op)
+    # Packed tableaux have d = 2. Taking the low bit also reduces negative exponents.
+    return NPauli(qudits, map(x -> x & 1, xs), map(z -> z & 1, zs))
+end
+
 @inline function _commutation_operand!(tab::AbstractTableau, op::AbstractPauli)
     set_operator!(tab.res_workspace, tab, op)
     return tab.res_workspace

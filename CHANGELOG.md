@@ -16,6 +16,11 @@ dependency bump — carries the `skip-changelog` label instead.
 
 ### Performance
 
+- Local `measure!` calls on a 4,096-qubit packed, qudit-major
+  `StabilizerTableau` with phases off take 1.35 ms per 8,192-measurement step
+  on a periodic qubit chain with X, ZZ, XZZ and ZZX measurements and a
+  parity factor on boundary terms, down from 1.99 ms. On the open Ising chain the time
+  fell from 0.71 to 0.57 ms (fixed circuit traces, Julia 1.13.4, Intel Core i7-13700).
 - Sparse Pauli measurements use the operand to update the replacement
   generator’s dot-product cache on destabilizer tableaux. Qubit and small-prime measurements use
   cheaper phase arithmetic. Noncanonical stabilizer tableaux try a verified

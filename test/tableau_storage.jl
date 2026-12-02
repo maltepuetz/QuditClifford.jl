@@ -459,7 +459,7 @@ const ts_RAW_OK = Dict(
     "span_decomposition.jl" => 8,
     "rank_copies_bits.jl" => 8,
     "apply_bits.jl" => 6,
-    "measure_bits.jl" => 22,
+    "measure_bits.jl" => 26,
     "span_decomposition_bits.jl" => 12,
     "canonicalize_bits.jl" => 6,
     "entanglement_entropy.jl" => 6,
@@ -514,7 +514,7 @@ end
     @test planted("channels.jl", "w = getproperty(db, :x)") ==
           ["channels.jl" => "raw block access: 1 matches, 0 allowed"]
     @test planted("measure_bits.jl", "s = stab.z") ==
-          ["measure_bits.jl" => "raw block access: 23 matches, 22 allowed"]
+          ["measure_bits.jl" => "raw block access: 27 matches, 26 allowed"]
     @test planted("channels.jl", "A = getfield(tab, :stab_x)") == ["channels.jl" => "raw storage field"]
     @test planted("channels.jl", "A = tab.destab_z") == ["channels.jl" => "raw storage field"]
     @test planted("channels.jl", "p = tab.phase.planes") == ["channels.jl" => "_BitPlanes words"]

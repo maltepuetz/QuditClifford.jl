@@ -154,7 +154,12 @@ the old pivot inside this interval. Generators that absorb the pivot inherit
 its observed extent. Generator-major storage can also skip a commutator when
 all sites of a sparse operand fall outside the generator's interval.
 Qudit-major storage still computes commutators across generators at the
-operand sites. Phase tracking, the commuting-branch span solve and the
+operand sites. For packed qubits, an operand on up to four sites that reads at
+most four X and Z columns needs only one pass to form the commutator mask. On a
+`StabilizerTableau` with phases off, if the anticommuting generators occupy
+few packed words, measurement also updates those generators and clears the
+old pivot in one pass over its interval.
+Phase tracking, the commuting-branch span solve and the
 previous destabilizer's support can each require work outside the pivot interval.
 
 The cache uses two machine integers per generator slot (64 KiB total at

@@ -494,8 +494,9 @@ its own RNG.
 
 One step is 2L calls to public `measure!`. The open circuit chooses between a
 uniform single-site X and a uniform open-bond Z†Z with equal probability.
-The periodic circuit chooses a Majorana/Fendley term with probability 0.688
-and otherwise chooses X or a bond. Wrapping terms include the parity string.
+The periodic circuit chooses a three-site XZZ or ZZX term with probability
+0.688 and otherwise chooses a single-site X or a nearest-neighbor ZZ.
+Some terms crossing the periodic boundary include the product of X over all sites.
 All runs use pure stabilizer tableaux with phases off, packed bits at d=2 and
 UInt8 entries at d=3.
 
