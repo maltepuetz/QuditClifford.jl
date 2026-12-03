@@ -16,6 +16,33 @@ dependency bump — carries the `skip-changelog` label instead.
 
 ### Performance
 
+- On unpacked qudit-major tableaux, `expect!`, `expect_int!` and commuting
+  `measure!` calls read the generators one qudit column at a time, and stop
+  at the first qudit that shows an operator is outside the stabilizer group.
+  At 1,024 sites, `expect!` of a random two-site Z⊗Z on a
+  `DestabilizerTableau` takes 3.4 µs at `d = 2` (`eltype = UInt8`), 4.8 µs
+  at `d = 3` and 3.4 µs at `d = 31`, down from 0.20, 0.74 and 1.20 ms, and
+  below the generator-major time at every size from 64 to 4,096 sites. A
+  `measure!` that appends a generator to a `DestabilizerTableau` takes 0.24
+  to 0.81 of the previous time with unpacked storage and 0.05 to 0.43 with
+  packed `Bits` (single-site Z on a maximally mixed state with half its
+  sites measured), and one with a deterministic outcome 0.13 to 0.94 of
+  the previous time. Unless stated, the states are 64 monitored brickwork
+  layers (measurement probability 0.15) on 64 to 4,096 sites, at
+  `d = 2, 3, 5, 31` (storage benchmark, medians, Julia 1.13.4, Intel Core
+  i7-13700, one core).
+- At odd `d`, `expect!`, `expect_int!` and a `measure!` with a deterministic
+  outcome take the phase of an operator in the stabilizer group from the
+  operator itself, in time linear in the number of generators, on unpacked
+  qudit-major tableaux (a `StabilizerTableau` once canonical). With the
+  coefficients of a dense operator now found one qudit at a time too,
+  `expect_int!` of a dense operator in the group at 1,024 sites takes 0.26
+  and 0.32 ms on a `DestabilizerTableau` at `d = 3` and `31`, down from 2.59
+  and 3.67 ms (generator-major: 0.58 and 1.68 ms), and 0.11 ms on a
+  canonical `StabilizerTableau`, down from 1.51 and 2.60 ms (same states,
+  16 operators each). The phase relies on the generators commuting, so a
+  tableau built with `check = false` from generators that do not commute
+  can give a different phase than with `layout = :generator`.
 - Local `measure!` calls on a 4,096-qubit packed, qudit-major
   `StabilizerTableau` with phases off take 1.35 ms per 8,192-measurement step
   on a periodic qubit chain with X, ZZ, XZZ and ZZX measurements and a
