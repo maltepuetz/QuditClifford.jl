@@ -37,10 +37,6 @@ function coeffs_from_generators! end
 end
 
 @inline function coeffs_from_generators!(tab::DestabilizerTableau, L::TableauLayout, op)
-    m = tab.m
-    d = tab.d
-    destab = _destab(tab, L)
-
     cvec = tab.c_workspace
     @turbo for j in eachindex(cvec)
         cvec[j] = 0
@@ -49,11 +45,24 @@ end
     # Use res_workspace as temporary xz(op) storage.
     opvec = tab.res_workspace
     set_operator!(opvec, tab, op)
+    return _coeffs_from_destab_dense!(tab, L, opvec)
+end
 
-    @inbounds for j in 1:m
+# The coefficients of the stacked operand `opvec` (reduced), one pairing per
+# dual. Qudit-major unpacked storage pairs one qudit column of the duals at a
+# time instead (src/span_qudit_major.jl).
+@inline _coeffs_from_destab_dense!(tab::DestabilizerTableau, L::TableauLayout,
+                                   opvec::AbstractVector{Int}) =
+    _coeffs_from_destab_dense_generic!(tab, L, opvec)
+
+@inline function _coeffs_from_destab_dense_generic!(tab::DestabilizerTableau, L::TableauLayout,
+                                                    opvec::AbstractVector{Int})
+    d = tab.d
+    destab = _destab(tab, L)
+    cvec = tab.c_workspace
+    @inbounds for j in 1:tab.m
         cvec[j] = mod(commutation_col(destab, j, opvec), d)
     end
-
     return cvec
 end
 

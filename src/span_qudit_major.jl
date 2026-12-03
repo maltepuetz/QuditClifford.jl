@@ -2,11 +2,15 @@
 # Qudit-major span decomposition       #
 ########################################
 #
-# The steps of src/span_decomposition.jl after the coefficients, and the
-# append hook of a `DestabilizerTableau`, on unpacked qudit-major storage. The
-# generic steps take one generator at a time, which qudit-major is a strided
-# row; these take one qudit column at a time over the generators:
+# The steps of src/span_decomposition.jl, and the append hook of a
+# `DestabilizerTableau`, on unpacked qudit-major storage. The generic steps
+# take one generator at a time, which qudit-major is a strided row; these take
+# one qudit column at a time over the generators:
 #
+# - the coefficients of a dense operand on a `DestabilizerTableau`, its
+#   pairings with the duals, `c += op_z[q] Dx[:, q] - op_x[q] Dz[:, q]` per
+#   qudit. (A sparse operand reads its own few columns already, and a
+#   `StabilizerTableau` reads its pivot rows.)
 # - the in-span test: the residual `op - Σ_j c_j g_j` on qudit `q` is the
 #   operand's entry minus a dot product of the coefficients with column `q`.
 #   The test stops at the first qudit where the residual is nonzero, so
@@ -171,6 +175,58 @@ end
         a[j] = cvec[j] % E
     end
     return a
+end
+
+#############################################################
+# Coefficients of a dense operand                           #
+#############################################################
+
+_coeffs_from_destab_dense!(tab::DestabilizerTableau, L::QuditMajor, opvec::AbstractVector{Int}) =
+    _qm_coeffs_dense!(tab, L, _destab(tab, L), opvec)
+
+_qm_coeffs_dense!(tab::DestabilizerTableau, L::QuditMajor, ::BitBlock, opvec::AbstractVector{Int}) =
+    _coeffs_from_destab_dense_generic!(tab, L, opvec)
+
+# Whether `n` columns of pairings, each adding at most `2 (d-1)^2` to a
+# coefficient, fit an `Int` unreduced.
+@inline _qm_pairings_fit(d::Int, n::Int) =
+    d <= 65536 && 2 * widen(UInt64(d - 1))^2 * UInt64(max(n, 1)) <= UInt64(typemax(Int))
+
+# `c_j = ⟨D_j, op⟩ = x_j·op_z - z_j·op_x (mod d)` for every dual `j`, one qudit
+# column of the duals at a time: `c += op_z[q] Dx[:, q] + (d - op_x[q]) Dz[:, q]`,
+# each term nonnegative, reduced once at the end. The same values as the
+# generic pairings, one strided row per dual.
+function _qm_coeffs_dense!(tab::DestabilizerTableau, L::QuditMajor, D::_QMBlock,
+                           opvec::AbstractVector{Int})
+    n = tab.n
+    m = tab.m
+    d = tab.d
+    _qm_pairings_fit(d, n) || return _coeffs_from_destab_dense_generic!(tab, L, opvec)
+    c = tab.c_workspace
+    @inbounds @simd for j in 1:m
+        c[j] = 0
+    end
+    @inbounds for q in 1:n
+        oz = opvec[n + q]
+        if oz != 0
+            x = _qm_xcol(D, q, m)
+            @simd for j in 1:m
+                c[j] += Int(x[j]) * oz
+            end
+        end
+        ox = opvec[q]
+        if ox != 0
+            z = _qm_zcol(D, q, m)
+            a = d - ox
+            @simd for j in 1:m
+                c[j] += Int(z[j]) * a
+            end
+        end
+    end
+    @inbounds for j in 1:m
+        c[j] = rem(c[j], d)
+    end
+    return c
 end
 
 #############################################################

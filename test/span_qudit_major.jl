@@ -3,13 +3,14 @@ using Test
 using Random
 include(joinpath(@__DIR__, "env_switch.jl"))
 
-# The qudit-major span kernels (src/span_qudit_major.jl: the in-span test, the
-# phase exponent and the append hook of a DestabilizerTableau) and the packed
-# qudit-major append hook (src/span_decomposition_bits.jl) against
-# generator-major: after every `expect_int!`, `measure!`, gate and `reset!`,
+# The qudit-major span kernels (src/span_qudit_major.jl: the dense
+# coefficients, the in-span test, the phase exponent and the append hook of a
+# DestabilizerTableau) and the packed qudit-major append hook
+# (src/span_decomposition_bits.jl) against generator-major: after every `expect_int!`, `measure!`, gate and `reset!`,
 # both tableau types, every element type, with and without phases. Then each
 # internal path forced through the kernels' cutoff arguments against the
-# generic steps, and the kernels' allocations.
+# generic steps: the dense coefficients of a DestabilizerTableau, the in-span
+# test and the phase pass. Then the kernels' allocations.
 
 const SQ = QuditClifford
 const SQ_QM = SQ.QuditMajor()
@@ -209,6 +210,15 @@ sq_nonzero(t) = count(!iszero, view(t.c_workspace, 1:t.m))
                 canonicalize!(t)
                 stab = SQ._stab(t, L)
             end
+            # A DestabilizerTableau's coefficients of the dense operand: one
+            # column of the duals at a time against one pairing per dual.
+            if TT === DestabilizerTableau
+                v = zeros(Int, 2n)
+                SQ.set_operator!(v, t, op)
+                c_ref = copy(SQ._coeffs_from_destab_dense_generic!(t, L, v)[1:t.m])
+                ok &= SQ._coeffs_from_destab_dense!(t, L, v)[1:t.m] == c_ref
+                hit(SQ._qm_pairings_fit(d, n) ? :coeffs_columns : :coeffs_fallback)
+            end
             SQ._span_coeffs_keep_basis!(t, L, op)
             in_ref = SQ._in_span_generic!(t, L, op)
             res_ref = t.res_workspace[1:(2n)]
@@ -237,10 +247,12 @@ sq_nonzero(t) = count(!iszero, view(t.c_workspace, 1:t.m))
         @test ok
     end
     for key in (:res_zero, :res_listed, :res_dense, :phase_single_weighted, :phase_single_cached,
-                :phase_listed_weighted, :phase_listed_cached, :phase_dense_weighted, :phase_dense_cached)
+                :phase_listed_weighted, :phase_listed_cached, :phase_dense_weighted, :phase_dense_cached,
+                :coeffs_columns)
         @test get(hits, key, 0) > 0
     end
     Sys.WORD_SIZE == 64 && @test get(hits, :fallback, 0) > 0
+    Sys.WORD_SIZE == 64 && @test get(hits, :coeffs_fallback, 0) > 0
 end
 
 @testset "qudit-major append hooks: every path gives the generator-major result" begin
