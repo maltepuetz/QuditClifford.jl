@@ -37,10 +37,6 @@ function coeffs_from_generators! end
 end
 
 @inline function coeffs_from_generators!(tab::DestabilizerTableau, L::TableauLayout, op)
-    m = tab.m
-    d = tab.d
-    destab = _destab(tab, L)
-
     cvec = tab.c_workspace
     @turbo for j in eachindex(cvec)
         cvec[j] = 0
@@ -49,11 +45,24 @@ end
     # Use res_workspace as temporary xz(op) storage.
     opvec = tab.res_workspace
     set_operator!(opvec, tab, op)
+    return _coeffs_from_destab_dense!(tab, L, opvec)
+end
 
-    @inbounds for j in 1:m
+# The coefficients of the stacked operand `opvec` (reduced), one pairing per
+# dual. Qudit-major unpacked storage pairs one qudit column of the duals at a
+# time instead (src/span_qudit_major.jl).
+@inline _coeffs_from_destab_dense!(tab::DestabilizerTableau, L::TableauLayout,
+                                   opvec::AbstractVector{Int}) =
+    _coeffs_from_destab_dense_generic!(tab, L, opvec)
+
+@inline function _coeffs_from_destab_dense_generic!(tab::DestabilizerTableau, L::TableauLayout,
+                                                    opvec::AbstractVector{Int})
+    d = tab.d
+    destab = _destab(tab, L)
+    cvec = tab.c_workspace
+    @inbounds for j in 1:tab.m
         cvec[j] = mod(commutation_col(destab, j, opvec), d)
     end
-
     return cvec
 end
 
@@ -152,7 +161,9 @@ end
     in_span_and_coeffs!(tab, L, op)
 
 Fill coefficients in `tab.c_workspace`, residual in `tab.res_workspace`,
-and return whether `op` is in the span of active stabilizer generators.
+and return whether `op` is in the span of active stabilizer generators. On
+unpacked qudit-major storage the residual is there only up to its first
+nonzero qudit (src/span_qudit_major.jl).
 """
 @inline function in_span_and_coeffs!(tab::AbstractTableau, L::TableauLayout, op)
     coeffs_from_generators!(tab, L, op)
@@ -160,7 +171,12 @@ and return whether `op` is in the span of active stabilizer generators.
 end
 
 # The residual and in-span test for coefficients already in `c_workspace`.
-@inline function _in_span_from_coeffs!(tab::AbstractTableau, L::TableauLayout, op)
+# Qudit-major unpacked storage has a column kernel (src/span_qudit_major.jl)
+# that stops at the first qudit where the residual is nonzero.
+@inline _in_span_from_coeffs!(tab::AbstractTableau, L::TableauLayout, op) =
+    _in_span_generic!(tab, L, op)
+
+@inline function _in_span_generic!(tab::AbstractTableau, L::TableauLayout, op)
     residual_from_coeffs!(tab, L, op)
 
     n = tab.n
@@ -175,9 +191,23 @@ end
     phase_exponent_from_coeffs!(tab::AbstractTableau, L::TableauLayout)
 
 Compute the phase exponent of `Q = ∏_j g_j^{c[j]}` from `tab.c_workspace`,
-where `g_j` are active stabilizer generators.
+where `g_j` are active stabilizer generators. Qudit-major unpacked storage
+has a column kernel (src/span_qudit_major.jl).
 """
-@inline function phase_exponent_from_coeffs!(tab::AbstractTableau, L::TableauLayout)
+@inline phase_exponent_from_coeffs!(tab::AbstractTableau, L::TableauLayout) =
+    _phase_exponent_generic!(tab, L)
+
+# The phase exponent of `∏_j g_j^{c[j]}` once the product is known to equal
+# `op` up to phase (its residual vanished, or a verified solve gave the
+# coefficients): the step `expect_int!` and the deterministic branch of
+# `measure!` take. Qudit-major unpacked storage at odd `d` computes it from
+# `op` in `O(m + k)` for an `op` on `k` qudits (`O(m + n)` dense), by the
+# commutation of the generators (src/span_qudit_major.jl); everything else
+# multiplies the generators out.
+@inline _phase_exponent_in_span!(tab::AbstractTableau, L::TableauLayout, op) =
+    phase_exponent_from_coeffs!(tab, L)
+
+@inline function _phase_exponent_generic!(tab::AbstractTableau, L::TableauLayout)
     n = tab.n
     m = tab.m
     d = tab.d

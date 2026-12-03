@@ -1187,8 +1187,10 @@ end
 The primes behind the `modulus` group, one per arithmetic tier of
 `src/modular.jl` that a general multiplier can take above `d = 5`. The
 generator and rank updates run in the storage element type with Shoup
-multiplication; the residual of `expect!` and of a deterministic `measure!`
-runs in `Int` against the generators (Barrett or fallback):
+multiplication; the residual of a generator-major `expect!` runs in `Int`
+against the generators (Barrett or fallback). Qudit-major storage sums the
+residual over its columns in `src/span_qudit_major.jl` and takes the phase
+from the operator, so its `expect!` reaches none of these tiers:
 
 - `131`: `UInt8` entries in widened (`UInt16`) lanes; rejected by the Barrett
   guard, so the residual takes the divide-twice fallback.
@@ -1208,6 +1210,10 @@ const MODULUS_PRIMES = (131, 443, 1031)
 pure [`dense_state`](@ref) at dimension `d`. The dense state is what makes the
 modulus matter: its multipliers are general residues, where a constructor
 state's are `1` or `d-1` and take the multiply-free tiers at every prime.
+
+`expect!/generator-major` runs `expect!` on a generator-major copy, whose
+residual takes the `Int` tiers that qudit-major `expect!` no longer reaches. A
+baseline without `generator_major!` stores generator-major anyway and skips it.
 """
 function modulus_group(; d::Int, n::Int, T)
     tab = dense_state(T, d, n)
@@ -1216,6 +1222,9 @@ function modulus_group(; d::Int, n::Int, T)
     g["measure!/noncommuting"] = bench_measure_on(tab, first_anticommuting(tab, [spread_x(n)]))
     g["measure!/deterministic"] = bench_measure_on(tab, inspan)
     g["expect!"] = bench_expect_on(tab, inspan)
+    if isdefined(QuditClifford, :generator_major!)
+        g["expect!/generator-major"] = bench_expect_on(generator_major!(copy(tab)), inspan)
+    end
     let ro = copy(tab), sub = collect(1:(n ÷ 2))
         g["entropy/half"] = @benchmarkable entanglement_entropy($ro, $sub)
     end

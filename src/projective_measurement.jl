@@ -471,7 +471,13 @@ end
     return nothing
 end
 
-@inline function _after_append_measurement!(
+@inline _after_append_measurement!(tab::DestabilizerTableau, L::TableauLayout, newcol::Int,
+                                   res::AbstractVector{Int}) =
+    _after_append_generic!(tab, L, newcol, res)
+
+# The append hook generator by generator. Qudit-major unpacked storage has a
+# column kernel (src/span_qudit_major.jl).
+@inline function _after_append_generic!(
     tab::DestabilizerTableau,
     L::TableauLayout,
     newcol::Int,
@@ -782,9 +788,16 @@ end
     return k >> 1
 end
 
+# `op` written into generator `col`, a column of zeroed capacity that the
+# commuting branch appends. Qudit-major, a sparse operand skips the clearing
+# pass (src/span_qudit_major.jl).
+@inline _set_appended_operator!(tab::AbstractTableau, L::TableauLayout, col::Int, op) =
+    set_operator!(tab, L, col, op)
+
 # The branch of `measure!` for an `op` that commutes with every generator,
 # with `kop` the reduced phase exponent of `op`. A full solve leaves its residual
-# in res_workspace for the destabilizer append hook.
+# in res_workspace for the destabilizer append hook, which reads its first
+# nonzero qudit only (qudit-major, nothing after it is computed).
 function _measure_commuting!(rng::Random.AbstractRNG, tab::AbstractTableau, L::TableauLayout,
                              op::AbstractPauli, kop::Int, outcome::Union{Int,Nothing})
     d = tab.d
@@ -814,7 +827,7 @@ function _measure_commuting!(rng::Random.AbstractRNG, tab::AbstractTableau, L::T
     if in_span
         # deterministic outcome, state unchanged
         if tab.storephase
-            return _deterministic_outcome(phase_exponent_from_coeffs!(tab, L), kop, d)
+            return _deterministic_outcome(_phase_exponent_in_span!(tab, L, op), kop, d)
         else
             return 0
         end
@@ -826,7 +839,7 @@ function _measure_commuting!(rng::Random.AbstractRNG, tab::AbstractTableau, L::T
     newcol = m + 1
     tab.m = newcol
     _set_support!(tab, newcol, _operand_bounds(tab, op))
-    set_operator!(tab, L, newcol, op)
+    _set_appended_operator!(tab, L, newcol, op)
     if tab.storephase
         _phase(tab)[newcol] = _measured_generator_phase(t, kop, d)
     end

@@ -38,6 +38,7 @@ const KERNEL_FILES_3 = [
     "support_bounds.jl",
     "tableau_storage.jl",
     "gate_kernel_destabilizer.jl",
+    "span_qudit_major.jl",
 ]
 const KERNEL_FILES = vcat(KERNEL_FILES_1, KERNEL_FILES_2, KERNEL_FILES_3)
 const FUNCTIONAL_FILES_1 = [

@@ -1079,10 +1079,12 @@ const TIER_COUNTS = zeros(Int, 4)
     # UInt8 entries for d <= 251 and UInt16 up to 65521, so its generator and
     # rank updates take the narrow primitives, and every narrow call with a
     # multiplier other than 0, 1 and d-1 asks `_shoup_in_eltype` once (Shoup
-    # in lanes of the storage type, or in widened lanes). The residual of
-    # `expect!` and of a deterministic `measure!` subtracts narrow generators
-    # from an `Int` workspace; those mixed-type calls run in `Int` and ask
-    # `_barrett_valid` once (Barrett, or the fallback). Counting copies of the
+    # in lanes of the storage type, or in widened lanes). The generator-major
+    # residual of `expect!` subtracts narrow generators from an `Int`
+    # workspace; those mixed-type calls run in `Int` and ask `_barrett_valid`
+    # once (Barrett, or the fallback). Qudit-major `expect!` asks neither: it
+    # sums the residual over columns in src/span_qudit_major.jl and takes the
+    # phase from the operator. Counting copies of the
     # two predicates record each answer. They recompute the same predicates,
     # so results are unchanged; if those internals move, this errors instead
     # of passing.
@@ -1125,6 +1127,7 @@ const TIER_COUNTS = zeros(Int, 4)
         for T in (StabilizerTableau, DestabilizerTableau)
             for d in (5, MODULUS_PRIMES...)
                 group = d == 5 ? dense_group(; d, n = 16, T) : modulus_group(; d, n = 16, T)
+                qudit_major = tableau_layout(dense_state(T, d, 16)) === :qudit
                 barrett = QuditClifford._barrett_valid(d)
                 lanes = in_lanes(d)
                 for (key, leaf) in group
@@ -1132,16 +1135,23 @@ const TIER_COUNTS = zeros(Int, 4)
                     reached .+= (c.barrett, c.fallback, c.lanes, c.widened)
                     shoup, other_shoup = lanes ? (c.lanes, c.widened) : (c.widened, c.lanes)
                     int, other_int = barrett ? (c.barrett, c.fallback) : (c.fallback, c.barrett)
-                    # only the tiers d selects, and at least one general multiplier
+                    # only the tiers d selects
                     @test other_shoup == 0
                     @test other_int == 0
+                    if key == "expect!" && qudit_major
+                        # the column sums of src/span_qudit_major.jl and the
+                        # phase from the operator call no general multiplier
+                        @test shoup + int == 0
+                        continue
+                    end
+                    # at least one general multiplier
                     @test shoup + int > 0
                     # eliminations and generator updates run in the storage type
                     if key in ("canonicalize!", "entropy/half", "measure!/noncommuting")
                         @test shoup > 0
                     end
-                    # the residual against the Int workspace
-                    key == "expect!" && @test int > 0
+                    # the generator-major residual against the Int workspace
+                    key in ("expect!", "expect!/generator-major") && @test int > 0
                 end
             end
         end

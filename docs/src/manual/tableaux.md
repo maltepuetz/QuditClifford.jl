@@ -311,7 +311,10 @@ The layout affects speed, never a result: generators, phases, `m`, measurement
 outcomes drawn from the same `rng`, entropies and the matrices returned by
 [`stabilizer_matrix`](@ref) and [`destabilizer_matrix`](@ref) are identical in
 both layouts and in every element type, and `==` and `hash` compare tableaux
-across layouts.
+across layouts. This holds for every tableau that keeps
+[The generator contract](@ref). One built with `check=false` from generators
+that do not commute or are not independent can give different phases, and
+in-span verdicts on packed qubits, in the two layouts.
 
 A switch transposes each `n × n` block inside its existing array and allocates
 nothing. It costs about one transpose of each block: two for a

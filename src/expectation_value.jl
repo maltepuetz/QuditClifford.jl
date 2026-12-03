@@ -17,8 +17,8 @@ Compute the expectation value ⟨P⟩ for a Pauli operator `op` in exponent form
 # Notes
 Uses shared span decomposition helpers:
 1. `coeffs_from_generators!`
-2. `residual_from_coeffs!`
-3. `phase_exponent_from_coeffs!`
+2. `residual_from_coeffs!` (qudit-major: up to the first nonzero qudit)
+3. `phase_exponent_from_coeffs!` (or, see below, the phase from `op`)
 
 A pure tableau (`m == n`) with `storephase=false` skips them: there `op` is in the
 span exactly when it commutes with every generator. The generator basis and
@@ -28,6 +28,12 @@ This costs `O(km)` for a sparse Pauli on `k` qudits, or `O(nm)` for a dense Paul
 A packed tableau (`eltype = Bits`) takes the same steps on 64 generators or
 qudits per word, with identical results. A pure qudit-major one uses the
 commutation test with phases too, and then computes only the phase.
+
+On unpacked qudit-major storage at odd `d`, the phase of an in-span `op` comes
+from `op` and the generators' cached `x·z`, in `O(m + k)` for an `op` on `k`
+qudits (`O(m + n)` for a dense one) instead of up to `O(nm)`. It relies on the
+generators commuting. A tableau built with `check=false` from generators that
+do not commute can get a different phase than with `layout = :generator`.
 """
 expect_int!(tab::AbstractTableau, op::AbstractPauli) = _expect_int!(tab, _layout_marker(tab), op)
 
@@ -49,7 +55,7 @@ function _expect_int_generic!(tab::AbstractTableau, L::TableauLayout, op::Abstra
     in_span_and_coeffs!(tab, L, op) || return -1
     tab.storephase || return 0
 
-    kacc = phase_exponent_from_coeffs!(tab, L)
+    kacc = _phase_exponent_in_span!(tab, L, op)
     d_phase = phase_modulus(d)
     return mod(mod(kP, d_phase) - kacc, d_phase)
 end
