@@ -6,34 +6,58 @@
 # Type-specific hook for removing a generator               #
 #############################################################
 
-@inline _on_generator_dropped!(::AbstractTableau, ::TableauLayout, ::Int, ::Int) = nothing
+@inline _on_generator_dropped!(::AbstractTableau, ::TableauLayout, ::Int, ::Int, ::Bool) = nothing
 
 # The dual of the last generator takes the place of the dual of the removed one.
 # Every other dual keeps its pairings: the generators it pairs with are unchanged
 # or, after `dephase!`'s sweep, differ from the old ones only by multiples of the
 # removed generator, which is orthogonal to all of them.
-@inline function _on_generator_dropped!(tab::DestabilizerTableau, L::TableauLayout, j::Int, last::Int)
+@inline function _on_generator_dropped!(tab::DestabilizerTableau, L::TableauLayout, j::Int,
+                                        last::Int, sparse::Bool)
     # Duals carry no support bounds.
-    _move_clear_gen!(_destab(tab, L), j, last, 1, tab.n)
+    _move_clear_gen!(_destab(tab, L), j, last, 1, tab.n, sparse)
     tab.xdotz_cache[j] = tab.xdotz_cache[last]
     tab.xdotz_cache[last] = 0
     return nothing
 end
 
+# Whether the qudit-major `_move_clear_gen!` of a drop writes only the entries
+# that change. Every entry is written when a block takes at most
+# `_DENSE_DROP_BLOCK_BYTES`, and when the dropped generator covers more than
+# half of the `n` sites (`nsupp` occupied) while more than
+# `m ÷ _QM_SPARSE_UPDATE_DIV` other generators (`k`) anticommuted with the
+# operand. The second case marks a scrambled state, whose generators have
+# random entries on most sites, so a branch per entry would be mispredicted
+# about as often as taken. Elsewhere, sparse rows or a structured dense pivot
+# (a GHZ string) keep the branches predictable and most entries unchanged.
+# Measured on an i7-13700 (dephase! and traceout! on monitored states, n =
+# 64-1024, d = 2 and 3, both tableau types, UInt8 and Bits): writing only the
+# changes was 1.3-1.8x faster on sparse rows from n = 128 (UInt8) and n = 512
+# (Bits), and writing every entry 1.1-1.5x faster on scrambled states at
+# every size and on blocks of at most 8 KiB.
+const _DENSE_DROP_BLOCK_BYTES = 8192
+@inline _drop_block_bytes(tab::_BitTableau) = tab.n * _nwords(tab.n) * sizeof(UInt64)
+@inline _drop_block_bytes(tab::AbstractTableau) = tab.n * tab.n * sizeof(_entry_eltype(tab))
+@inline function _sparse_drop(tab::AbstractTableau, nsupp::Int, k::Int)
+    _drop_block_bytes(tab) > _DENSE_DROP_BLOCK_BYTES || return false
+    return 2 * nsupp <= tab.n || k <= tab.m ÷ _QM_SPARSE_UPDATE_DIV
+end
+
 # Remove active generator `j`: the last active column takes its place, the last
 # column is zeroed and `m` shrinks by one. Both generators vanish outside the
-# union of their support bounds, so only those sites are visited.
-function _drop_generator!(tab::AbstractTableau, L::TableauLayout, j::Int)
+# union of their support bounds, so only those sites are visited. `sparse` is
+# the store mode of `_move_clear_gen!` (`_sparse_drop`).
+function _drop_generator!(tab::AbstractTableau, L::TableauLayout, j::Int, sparse::Bool)
     last = tab.m
     lo = min(tab.support_lo[j], tab.support_lo[last])
     hi = max(tab.support_hi[j], tab.support_hi[last])
-    _move_clear_gen!(_stab(tab, L), j, last, lo, hi)
+    _move_clear_gen!(_stab(tab, L), j, last, lo, hi, sparse)
     if tab.storephase
         phase = _phase(tab)
         phase[j] = phase[last]
         phase[last] = 0
     end
-    _on_generator_dropped!(tab, L, j, last)
+    _on_generator_dropped!(tab, L, j, last, sparse)
     tab.support_lo[j], tab.support_hi[j] = tab.support_lo[last], tab.support_hi[last]
     tab.support_lo[last], tab.support_hi[last] = tab.n+1, 0
     if tab.only_bounded_col == j
@@ -104,7 +128,9 @@ function _dephase_generic!(tab::AbstractTableau, L::TableauLayout, op::AbstractP
     pivot == 0 && return tab
     pu = _prepare_pivot_update(tab, L, pivot, c)
     _update_anticommuting_receivers!(tab, L, stab, opc, pivot, m, pu)
-    _drop_generator!(tab, L, pivot)
+    # In production this method serves generator-major storage, which ignores
+    # the store mode.
+    _drop_generator!(tab, L, pivot, true)
     tab.iscanonical = false
     return tab
 end

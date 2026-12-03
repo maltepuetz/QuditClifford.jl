@@ -154,6 +154,7 @@ end
 # Multiply every generator `i ≠ pivot` with commutator `c_i` (column 1 of
 # coeff_workspace) by g_p^{α_i}, α_i = -c_i / c_p, where g_p is the old pivot
 # generator held in pivot_workspace with its support in zacc_workspace.
+# Returns the number of those generators.
 function _qm_absorb_pivot!(tab::AbstractTableau, L::QuditMajor, pivot::Int,
                            pu::_PivotUpdate, div::Int)
     d = tab.d
@@ -172,7 +173,7 @@ function _qm_absorb_pivot!(tab::AbstractTableau, L::QuditMajor, pivot::Int,
     @inbounds alpha[pivot] = zero(eltype(alpha))
     idx = tab.c_workspace
     k = _qm_list_nonzero!(idx, alpha)
-    k == 0 && return nothing
+    k == 0 && return 0
     @inbounds for r in 1:k
         _include_support!(tab, idx[r], sites[1], sites[pu.nsupp])
     end
@@ -185,7 +186,7 @@ function _qm_absorb_pivot!(tab::AbstractTableau, L::QuditMajor, pivot::Int,
             i = idx[kk]
             _absorb_pivot_power!(tab, L, i, Int(alpha[i]), pus)
         end
-        return nothing
+        return k
     end
 
     # The rows from the first to the last receiver hold every nonzero α, so
@@ -225,7 +226,7 @@ function _qm_absorb_pivot!(tab::AbstractTableau, L::QuditMajor, pivot::Int,
             _absorb_pivot_scalars!(tab, i, Int(ws[i, 1]), Int(ws[i, 2]), track ? Int(ws[i, 3]) : 0, pu)
         end
     end
-    return nothing
+    return k
 end
 
 # The qudit-major form of the duals' orthogonalization: the pairings t_j go
@@ -300,8 +301,8 @@ function _dephase_qm!(tab::AbstractTableau, L::QuditMajor, op::AbstractPauli, di
     pivot == 0 && return tab
 
     pu = _prepare_pivot_update(tab, L, pivot, Int(comm[pivot]))
-    _qm_absorb_pivot!(tab, L, pivot, pu, div)
-    _drop_generator!(tab, L, pivot)
+    k = _qm_absorb_pivot!(tab, L, pivot, pu, div)
+    _drop_generator!(tab, L, pivot, _sparse_drop(tab, pu.nsupp, k))
     tab.iscanonical = false
     return tab
 end

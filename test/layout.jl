@@ -883,10 +883,42 @@ ly_dephase_qm_allocs(t, op, div) = @allocated ly_QC._dephase_qm!(t, ly_QC.QuditM
     end
 end
 
+@testset "packed qudit-major dephase! and traceout! in both drop store modes" begin
+    # At n = 340 a packed block takes more than 8 KiB, so a drop writes only
+    # the entries that change when the pivot is sparse (monitored states) and
+    # every entry when it is dense (random states); the n = 40 cases above
+    # use both modes only with `Int` storage. Compared against generator-major
+    # `UInt8` storage after every call.
+    n = 340
+    for TT in (StabilizerTableau, DestabilizerTableau), storephase in (true, false),
+        kind in (:monitored, :random)
+        g = ly_fixture(TT, 2, n, UInt8, storephase, kind, 29)
+        q = qudit_major!(ly_fixture(TT, 2, n, Bits, storephase, kind, 29))
+        @test ly_QC._drop_block_bytes(q) > ly_QC._DENSE_DROP_BLOCK_BYTES >=
+              ly_QC._drop_block_bytes(ly_fixture(TT, 2, 40, Bits, storephase, :ghz, 1))
+        ok = ly_same_full(g, q)
+        rng = Xoshiro(31)
+        for i in 1:40
+            if isodd(i)
+                op = ly_measure_op(rng, 2, n, i)
+                dephase!(g, op)
+                dephase!(q, op)
+            else
+                s = randperm(rng, n)[1:4]
+                traceout!(g, s)
+                traceout!(q, s)
+            end
+            ok &= ly_same_full(g, q) && ly_bounds_ok(q) && st_padding_zero(q)
+            ok || (@error "packed qudit-major dephase! differs" TT storephase kind i; break)
+        end
+        @test ok
+    end
+end
+
 @testset "_move_clear_gen! on the support sites" begin
     # Generators `j` and `k` vanish outside `lo:hi`; moving `k` into `j` and
-    # clearing `k` on those sites only equals the whole-generator move and
-    # clear. Packed pairs share a word (1, 2), sit in neighbouring words (64,
+    # clearing `k` on those sites only, in either store mode, equals the
+    # whole-generator move and clear. Packed pairs share a word (1, 2), sit in neighbouring words (64,
     # 65) or far apart; the site ranges cross word boundaries, are empty or
     # cover every site.
     for TT in (StabilizerTableau, DestabilizerTableau), layout in (:generator, :qudit),
@@ -896,7 +928,7 @@ end
         random_state!(Xoshiro(n), t0)
         L = ly_QC._layout_marker(t0)
         for (j, k) in ((1, 2), (2, 1), (64, 65), (65, 64), (3, n), (n, 3), (4, 4)),
-            (lo, hi) in ((1, n), (2, n - 1), (63, 66), (n, n), (3, 2))
+            (lo, hi) in ((1, n), (2, n - 1), (63, 66), (n, n), (3, 2)), sparse in (true, false)
             (j <= n && k <= n && hi <= n) || continue
             got, want = copy(t0), copy(t0)
             for t in (got, want), s in 1:n, c in (j, k)
@@ -904,7 +936,7 @@ end
                 ly_QC._xset!(ly_QC._stab(t, L), 0, s, c)
                 ly_QC._zset!(ly_QC._stab(t, L), 0, s, c)
             end
-            ly_QC._move_clear_gen!(ly_QC._stab(got, L), j, k, lo, hi)
+            ly_QC._move_clear_gen!(ly_QC._stab(got, L), j, k, lo, hi, sparse)
             sw = ly_QC._stab(want, L)
             j == k || ly_QC._move_gen!(sw, j, k)
             ly_QC._zero_gen!(sw, k)

@@ -546,7 +546,7 @@ bt_entries(b, n) = ([bt_QC._xget(b, q, j) for q in 1:n, j in 1:n],
                 (b, v) -> bt_QC._load_gen!(b, j, v),
                 (b, v) -> bt_QC._swap_gens!(b, j, k),
                 (b, v) -> bt_QC._move_gen!(b, j, k),
-                (b, v) -> bt_QC._move_clear_gen!(b, j, k, 1, n),
+                (b, v) -> bt_QC._move_clear_gen!(b, j, k, 1, n, isodd(n)),
                 (b, v) -> bt_QC._zero_gen!(b, j),
                 (b, v) -> bt_QC._rset!(b, 1 - bt_QC._rget(b, n + sites[1], j), n + sites[1], j),
             )

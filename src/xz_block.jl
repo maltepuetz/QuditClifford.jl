@@ -302,8 +302,9 @@ end
 
 # Copy generator `k` into generator `j` and zero generator `k`, on the sites
 # `lo:hi` only: the caller guarantees that both vanish outside them. `j == k`
-# only zeroes it.
-function _move_clear_gen!(b::_GMBlock, j::Int, k::Int, lo::Int, hi::Int)
+# only zeroes it. `sparse` selects the qudit-major store mode (below); the
+# generator-major methods ignore it.
+function _move_clear_gen!(b::_GMBlock, j::Int, k::Int, lo::Int, hi::Int, ::Bool)
     lo > hi && return b
     rows = lo:hi
     for A in (b.x, b.z)
@@ -314,28 +315,36 @@ function _move_clear_gen!(b::_GMBlock, j::Int, k::Int, lo::Int, hi::Int)
 end
 
 # Qudit-major, generators `j` and `k` are strided rows: every site is a column
-# of its own, so each entry written is a store to a cache line of its own
-# (which, at large `n`, is not in L1). One pass over the sites does both
-# rows, and an entry is written only where it changes. On a sparse generator
-# with loose bounds most sites then only read. This made the drop of
-# `dephase!` about 2× faster at d = 2 (n = 512 and 2048, both tableau types).
-function _move_clear_gen!(b::_QMBlock, j::Int, k::Int, lo::Int, hi::Int)
+# of its own. One pass over the sites does both rows. With `sparse`, an entry
+# is written only where it changes, so most sites of a sparse generator are
+# only read: once a block outgrows L1, each store goes to a cache line that
+# has to be fetched first. On dense rows, or on a block that fits L1, the
+# branch costs more than it saves and every entry is written. See
+# `_sparse_drop` in src/channels.jl for the choice.
+function _move_clear_gen!(b::_QMBlock, j::Int, k::Int, lo::Int, hi::Int, sparse::Bool)
     x, z = b.x, b.z
     E = eltype(x)
     if j == k
         @inbounds for q in lo:hi
-            x[k, q] == 0 || (x[k, q] = zero(E))
-            z[k, q] == 0 || (z[k, q] = zero(E))
+            x[k, q] = zero(E)
+            z[k, q] = zero(E)
         end
-        return b
-    end
-    @inbounds for q in lo:hi
-        a = x[k, q]
-        c = z[k, q]
-        x[j, q] == a || (x[j, q] = a)
-        z[j, q] == c || (z[j, q] = c)
-        a == 0 || (x[k, q] = zero(E))
-        c == 0 || (z[k, q] = zero(E))
+    elseif sparse
+        @inbounds for q in lo:hi
+            a = x[k, q]
+            c = z[k, q]
+            x[j, q] == a || (x[j, q] = a)
+            z[j, q] == c || (z[j, q] = c)
+            a == 0 || (x[k, q] = zero(E))
+            c == 0 || (z[k, q] = zero(E))
+        end
+    else
+        @inbounds for q in lo:hi
+            x[j, q] = x[k, q]
+            z[j, q] = z[k, q]
+            x[k, q] = zero(E)
+            z[k, q] = zero(E)
+        end
     end
     return b
 end
