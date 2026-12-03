@@ -631,7 +631,9 @@ rw_copy_alloc(ws, b, m, sites, N) = @allocated RW._copy_sites!(ws, b, m, sites, 
 rw_rows_alloc(ws, b, m) = @allocated RW._copy_generator_rows!(ws, b, m)
 
 @testset "packed copies match" begin
-    for L in (RW.GeneratorMajor, RW.QuditMajor), n in (5, 64, 65, 130, 300), dm in (0, 3)
+    # n = 20 and 40 have fewer than 64 generators per word, the partial tiles
+    # of the qudit-major packing.
+    for L in (RW.GeneratorMajor, RW.QuditMajor), n in (5, 20, 40, 64, 65, 130, 300), dm in (0, 3)
         m = n - dm
         rng = Xoshiro(1000n + m + 7 * (L === RW.QuditMajor))
         u8, b = rw_packed_pair(rng, L, n, m)

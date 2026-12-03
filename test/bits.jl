@@ -342,6 +342,12 @@ end
     a = rand(rng, UInt64, 192); b = copy(a)
     bt_QC._t64!(b, 64)
     @test b[1:64] == a[1:64] && b[129:192] == a[129:192] && b[65:128] == ref(a[65:128])
+    # The tuple version, which stabilizer_matrix and the qudit-major site
+    # packing use, is the same transpose.
+    for _ in 1:20
+        a = rand(rng, UInt64, 64)
+        @test collect(bt_QC._t64(Tuple(a))) == ref(a)
+    end
 end
 
 @testset "Bits leaves" begin

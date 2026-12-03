@@ -717,6 +717,32 @@ function _t64_body()
     return Expr(:block, ex...)
 end
 
+# The same exchanges on the 64 words of a tuple, returned as a tuple: the
+# transpose of a tile that has no room of its own in a workspace, kept in
+# registers and on the stack.
+function _t64_tuple_body()
+    w(k) = Symbol(:w, k)
+    ex = Expr[:($(w(k)) = a[$k]) for k in 1:_WORD_BITS]
+    j = _WORD_BITS >> 1
+    for m in _T64_MASKS
+        for i in 0:(_WORD_BITS - 1)
+            i & j == 0 || continue
+            push!(ex, quote
+                t = (($(w(i + 1)) >> $j) ⊻ $(w(i + j + 1))) & $m
+                $(w(i + 1)) ⊻= t << $j
+                $(w(i + j + 1)) ⊻= t
+            end)
+        end
+        j >>= 1
+    end
+    push!(ex, Expr(:tuple, (w(k) for k in 1:_WORD_BITS)...))
+    return Expr(:block, ex...)
+end
+
+@eval function _t64(a::NTuple{64, UInt64})
+    $(_t64_tuple_body())
+end
+
 # Transpose, in place, the 64 × 64 bit matrix held in `a[o+1:o+64]` (word `i`
 # is row `i-1`, bits least significant first): bit `b` of word `i` swaps with
 # bit `i` of word `b`. It is not marked `@inline`: inlined into the strip loop
