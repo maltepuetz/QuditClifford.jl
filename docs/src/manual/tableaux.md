@@ -261,30 +261,27 @@ columns. The constructors build the packed blocks directly, so building a
 packed tableau allocates about its final size.
 
 **Speed.** Compared with `UInt8` storage in the same layout at `n = 1024` and
-`2048`:
+`2048` (Julia 1.13, Intel Core i7-13700, one core):
 
-- Gates and measurements are much faster. Qudit-major gates take 0.05–0.16 of
-  the `UInt8` time and random-outcome measurements 0.17–0.32. Generator-major
-  random-outcome measurements take 0.09–0.46: 0.18–0.38 for a `Z`
-  measurement, 0.09–0.37 for an `X` measurement and 0.25–0.46 for a `ZZ`
-  measurement.
-- [`canonicalize!`](@ref) takes 0.08–0.21 of the time in both layouts, and a
-  whole monitored circuit 0.16–0.70. Packed qudit-major `canonicalize!` switches
-  to generator-major internally and switches back, so the layout of the tableau
-  is unchanged afterwards.
-- The entanglement measures take 0.43–0.86.
-- Generator-major `gate2` takes 0.60–0.74 and generator-major `gate1` is
-  slower, 1.1–1.6 times. On a [`DestabilizerTableau`](@ref), generator-major
-  [`expect!`](@ref) and [`expect_int!`](@ref) are 2.1–2.7 times slower. Both
-  are still faster than switching to the other packed layout and back.
-- Four-qubit [`CliffordOperator`](@ref) gates on a qudit-major tableau are
-  1.15–1.18 times slower.
-- [`stabilizer_matrix`](@ref) is slower: 1.6–2.1 times in the
-  generator-major layout and 1.39–1.65 times in the qudit-major layout. It is
-  a debugging and I/O path.
+- Qudit-major one- and two-qubit gates take 0.07–0.19 of the `UInt8` time,
+  random-outcome measurements 0.26–0.39, and brickwork and monitored
+  circuits 0.17–0.50.
+- Generator-major random-outcome measurements take 0.26–0.82 of the `UInt8`
+  time. Generator-major one- and two-qubit gates take 0.24–1.37, and
+  brickwork and monitored circuits on a [`DestabilizerTableau`](@ref) are
+  1.35–1.6 times slower.
+- [`canonicalize!`](@ref) takes 0.21–0.41 of the time in both layouts.
+  Packed qudit-major `canonicalize!` switches to generator-major internally
+  and switches back, so the layout of the tableau is unchanged afterwards.
+- [`expect!`](@ref) and [`expect_int!`](@ref) take 0.01–0.34 of the time.
+- The entanglement measures take 0.43–0.87.
+- [`dephase!`](@ref), [`traceout!`](@ref) and [`reset!`](@ref) take
+  0.39–0.99.
+- [`stabilizer_matrix`](@ref) takes 0.83–0.93.
 - Between the two packed layouts, gates and monitored circuits favor
-  qudit-major as for `UInt8`, but [`dephase!`](@ref), [`traceout!`](@ref) and
-  [`reset!`](@ref) are 2.5–10 times slower qudit-major.
+  qudit-major even more than for `UInt8`, but [`dephase!`](@ref),
+  [`traceout!`](@ref) and [`reset!`](@ref) are 1.4–4.2 times slower
+  qudit-major.
 
 `benchmark/storage/README.md` describes the benchmark that compares the
 storage types and layouts on a given machine.
@@ -322,38 +319,35 @@ nothing. It costs about one transpose of each block: two for a
 `UInt8` entries at `n = 2048` that is about 1.6 ms and 3.3 ms on an
 Apple M3 Pro, cheap next to a phase of many gates.
 
-Which layout is faster depends on the operation. On the same machine with
-unpacked entries and stored phases, for `n` from 1023 to 2049 and
-`d = 2, 3, 31`:
+Which layout is faster depends on the operation. With unpacked entries and
+stored phases at `n = 1024` and `2048`, for `d = 3` and `31` (Julia 1.13,
+Intel Core i7-13700, one core):
 
-- Gates are 4–16 times faster qudit-major, and monitored circuits of gates and
-  measurements about 2–4 times.
-- Random-outcome measurements take 0.4–0.95 times the generator-major time.
-- [`canonicalize!`](@ref), [`dephase!`](@ref), [`traceout!`](@ref) and
-  [`reset!`](@ref) are about as fast or faster qudit-major, and so are
-  [`expect!`](@ref) and [`expect_int!`](@ref) on a non-canonical
-  [`StabilizerTableau`](@ref). The exception is [`dephase!`](@ref) when few
-  generators anticommute with the operator and the pivot is dense: it is then
-  2–12 times slower qudit-major, and 1.4–2 times slower with
-  `storephase = false` and many anticommuting generators.
+- One- and two-qudit gates are 1.3–9 times faster qudit-major, and brickwork
+  and monitored circuits 1.3–3.4 times.
+- Random-outcome measurements take 0.29–0.71 times the generator-major time.
+- [`expect!`](@ref) and [`expect_int!`](@ref) on a
+  [`DestabilizerTableau`](@ref) take at most 0.06 times the generator-major
+  time, and a measurement that commutes with every generator 0.23–0.78
+  times. [`expect!`](@ref) on a canonical [`StabilizerTableau`](@ref) takes
+  0.86–1.0 times.
+- [`canonicalize!`](@ref) takes 0.17–0.95 times the generator-major time.
 - The entropies and other rank-based quantities are about as fast in both
-  layouts, up to 1.6 times slower qudit-major.
-- [`expect!`](@ref) and [`expect_int!`](@ref) are up to about 4 times slower
-  qudit-major on a [`DestabilizerTableau`](@ref), and [`expect!`](@ref) is
-  1.2–1.8 times slower on a canonical [`StabilizerTableau`](@ref). A
-  measurement that commutes with every generator of a mixed
-  [`DestabilizerTableau`](@ref) and adds a generator is about 1.1–1.2 times
-  slower.
-- [`stabilizer_matrix`](@ref) and [`destabilizer_matrix`](@ref) are 1.5–3
-  times slower qudit-major (measured at `d = 3`, `n = 1024` and `2048`), and
-  `==` of two qudit-major tableaux whose generators agree entry for entry
-  takes the generator-major time.
+  layouts (0.84–1.14 times).
+- [`dephase!`](@ref), [`traceout!`](@ref) and [`reset!`](@ref) are 1.25–2.0
+  times slower qudit-major. A [`dephase!`](@ref) whose removed generator
+  covers most sites while few others anticommute, such as on a GHZ state,
+  is 5–32 times slower.
+- The measurement-only Ising chain on a [`StabilizerTableau`](@ref) is
+  1.1–1.3 times slower qudit-major.
+- [`stabilizer_matrix`](@ref) and [`destabilizer_matrix`](@ref) are 1.15–1.5
+  times slower qudit-major, and `==` of two qudit-major tableaux whose
+  generators agree entry for entry takes the generator-major time.
 
 Keep the default qudit-major layout unless a phase of the computation is
 dominated by operations that are faster generator-major, and switch at the
-phase boundaries. For example, run the measurement-only evolution
-qudit-major, switch, and compute [`entanglement_profile`](@ref)
-generator-major:
+phase boundaries. For example, run the gates and measurements qudit-major,
+switch, and trace out sites generator-major:
 
 ```jldoctest layout
 julia> tab = DestabilizerTableau(3, 6; state = :ghz);
@@ -363,15 +357,7 @@ julia> measure!(tab, SinglePauli(3, 1, 0); outcome = 0);
 julia> tableau_layout(tab)
 :qudit
 
-julia> generator_major!(tab); entanglement_profile(tab)
-7-element Vector{Int64}:
- 0
- 1
- 1
- 1
- 1
- 1
- 0
+julia> generator_major!(tab); traceout!(tab, [1, 2]);
 
 julia> tableau_layout(tab)
 :generator
