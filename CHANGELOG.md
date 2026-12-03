@@ -8,11 +8,54 @@ dependency bump — carries the `skip-changelog` label instead.
 
 ## Unreleased
 
+## 0.6.0 - 2026-12-03
+
+### Breaking
+
+- The constructors now store generators qudit-major by default
+  (`layout = :qudit`), and qubit tableaux as packed bits (`eltype = Bits` at
+  `d = 2`). Results are the same in every storage: generators, phases,
+  outcomes drawn from the same RNG, entropies and `==`. `tableau_layout`
+  and `tableau_eltype` return the new defaults, `show` prints them, and
+  `copy!` between a default qubit tableau and one built with
+  `eltype = UInt8` throws. Pass `layout = :generator` and, at `d = 2`,
+  `eltype = UInt8` to keep the previous storage.
+
+  With the new defaults, two-qudit gates on 16 to 4,096 qudits take 0.003
+  to 0.33 of the previous time at `d = 2` and 0.06 to 0.45 at `d = 3`, and
+  brickwork circuits with measurements take 0.07 to 0.76 and 0.14 to 0.85.
+  Some operations are slower. At `d = 3`, `5` and `31`, `dephase!`,
+  `traceout!` and `reset!` take 1.1 to 2.2 times as long from 64 qudits,
+  and `stabilizer_matrix` up to 1.6 times (2.4 times in one run). At
+  `d = 2` the three take up to 2.0 times as long from 512 qubits, with
+  `traceout!` and `reset!` at 3.5 and 2.2 times on a 4,096-qubit
+  `DestabilizerTableau`, and `stabilizer_matrix` 1.0 to 2.0 times (single
+  runs per size, Julia 1.13.4, Intel Core i7-13700). See the storage
+  sections of the manual for when to choose `layout = :generator`.
+- `canonicalize!(tab)` now returns the input tableau. Calls that
+  use the previous `nothing` result need updating. To canonicalize a copy, use
+  `canonicalize!(copy(tab))`.
+
 ### Added
 
 - `stabilizer_endpoints(tab)` returns exact endpoints in stored generator order.
   Use `canonicalize_clip!(tab)` to put pure or mixed prime-qudit tableaux in
   clipped gauge for one-dimensional analysis.
+
+### Changed
+
+- On a tableau built with `check = false` from generators that do not
+  commute, `expect!`, `expect_int!` and a deterministic `measure!` at odd
+  `d` can return a different phase with the default `layout = :qudit` than
+  with `layout = :generator`: the qudit-major phase relies on the
+  generators commuting. Tableaux that keep the generator contract give the
+  same results in both layouts.
+- `random_state!` keeps its `2n × 2n` scratch matrix in one byte per entry
+  for `d ≤ 251` and two for `d ≤ 65521` instead of `sizeof(Int)`, whatever
+  the tableau's element type: 64 MiB instead of 512 MiB at `n = 4096`. It
+  is also faster (M3 Pro, Julia 1.13): 1.4–1.9× at `d = 2` and `3`
+  (`n = 1024`, `d = 3`: 2.65 to 1.60 s) and about 4× at `d = 251` and
+  `65521`. It draws the same states from a given RNG as before.
 
 ### Performance
 
@@ -105,42 +148,6 @@ dependency bump — carries the `skip-changelog` label instead.
   1.2 to 2.1 times. At `d = 3` the gain is up to 1.2 times at 2,048 qudits,
   and at `d = 2` the times are unchanged; packed `Bits` storage has its own
   kernel (Julia 1.13.4, Intel Core i7-13700).
-
-### Changed
-
-- **Breaking:** The constructors now store generators qudit-major by default
-  (`layout = :qudit`), and qubit tableaux as packed bits (`eltype = Bits` at
-  `d = 2`). Results are the same in every storage: generators, phases,
-  outcomes drawn from the same RNG, entropies and `==`. `tableau_layout`
-  and `tableau_eltype` return the new defaults, `show` prints them, and
-  `copy!` between a default qubit tableau and one built with
-  `eltype = UInt8` throws. Pass `layout = :generator` and, at `d = 2`,
-  `eltype = UInt8` to keep the previous storage.
-
-  With the new defaults, two-qudit gates on 16 to 4,096 qudits take 0.003
-  to 0.33 of the previous time at `d = 2` and 0.06 to 0.45 at `d = 3`, and
-  brickwork circuits with measurements take 0.07 to 0.76 and 0.14 to 0.85.
-  Some operations are slower. At `d = 3`, `5` and `31`, `dephase!`,
-  `traceout!` and `reset!` take 1.1 to 3.8 times as long. At `d = 2` they take
-  1.1 to 5.9 times as long from 512 qubits, and `stabilizer_matrix` up to
-  2.7 times (single runs per size, Julia 1.13.4, Intel Core i7-13700). See
-  the storage sections of the
-  manual for when to choose `layout = :generator`.
-- On a tableau built with `check = false` from generators that do not
-  commute, `expect!`, `expect_int!` and a deterministic `measure!` at odd
-  `d` can return a different phase with the default `layout = :qudit` than
-  with `layout = :generator`: the qudit-major phase relies on the
-  generators commuting. Tableaux that keep the generator contract give the
-  same results in both layouts.
-- **Breaking:** `canonicalize!(tab)` now returns the input tableau. Calls that
-  use the previous `nothing` result need updating. To canonicalize a copy, use
-  `canonicalize!(copy(tab))`.
-- `random_state!` keeps its `2n × 2n` scratch matrix in one byte per entry
-  for `d ≤ 251` and two for `d ≤ 65521` instead of `sizeof(Int)`, whatever
-  the tableau's element type: 64 MiB instead of 512 MiB at `n = 4096`. It
-  is also faster (M3 Pro, Julia 1.13): 1.4–1.9× at `d = 2` and `3`
-  (`n = 1024`, `d = 3`: 2.65 to 1.60 s) and about 4× at `d = 251` and
-  `65521`. It draws the same states from a given RNG as before.
 
 ## 0.5.1 - 2026-11-25
 

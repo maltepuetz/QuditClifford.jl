@@ -130,9 +130,11 @@ At `d = 2`, `eltype = Bits` packs the generators of a tableau into bits (see
 [Packed qubit storage](@ref)). The tableau is about 4 to 6 times smaller
 from `n = 1024` on, and gates, measurements, [`canonicalize!`](@ref) and the
 entanglement measures are mostly faster, qudit-major gates by an order of
-magnitude. A few paths, such as `stabilizer_matrix`, are slower. `Bits` is
-the default at `d = 2`; pass `eltype = UInt8` for one byte per entry. The benchmark that compares the storage types on a given
-machine is in `benchmark/storage/README.md`.
+magnitude. In the generator-major layout, one-qubit gates and circuits on
+a [`DestabilizerTableau`](@ref) can be slower than with `UInt8`. `Bits` is
+the default at `d = 2`; pass `eltype = UInt8` for one byte per entry. The
+benchmark that compares the storage types on a given machine is in
+`benchmark/storage/README.md`.
 
 ### First-call latency
 
