@@ -42,6 +42,27 @@ dependency bump — carries the `skip-changelog` label instead.
   and 3.67 ms (generator-major: 0.58 and 1.68 ms), and 0.11 ms on a
   canonical `StabilizerTableau`, down from 1.51 and 2.60 ms (same states,
   16 operators each).
+- On qudit-major tableaux with `UInt8` entries, the default for
+  `3 ≤ d ≤ 251`, `entanglement_entropy`, `entanglement_profile`,
+  `mutual_information`, `conditional_mutual_information`,
+  `tripartite_information` and `entanglement_negativity` copy the generators
+  into their workspace by SIMD byte transposes. At `d = 3` on 256 to 4,096
+  qudits the copy of half the sites is 3.1 to 4.5 times faster, and the
+  copy of all sites that `entanglement_profile` makes 2.2 to 3.9 times. At
+  `d = 3`, `5` and `31` on 32 to 2,048 qudits, `entanglement_profile` takes
+  0.63 to 1.00 of its previous time and the other five 0.75 to 1.01 (single
+  runs per size, Julia 1.13.4, Intel Core i7-13700).
+- On packed qubit tableaux (`eltype = Bits`), `stabilizer_matrix` and
+  `destabilizer_matrix` read whole words. At 1,023 and 1,024 qubits
+  `stabilizer_matrix` takes 0.46 to 0.55 of its previous time in either
+  layout, and at 64 to 256 qubits 0.30 to 0.93. At 2,048 qubits allocating
+  and first writing the result sets the time, and the ratio ranged from 0.44
+  to 1.77 between runs. `copy!` of a packed tableau takes 0.10 to 0.40 of its
+  previous time at 16 to 1,024 qubits, where its blocks have no padding
+  rows. At 32 qubits, `entanglement_profile` and
+  `is_pure(tab; verify = true)` on a packed qudit-major tableau take 0.52 to
+  0.59 of their previous time (storage benchmark, two or three runs per
+  size, Julia 1.13.4, Intel Core i7-13700).
 - Local `measure!` calls on a 4,096-qubit packed, qudit-major
   `StabilizerTableau` with phases off take 1.35 ms per 8,192-measurement step
   on a periodic qubit chain with X, ZZ, XZZ and ZZX measurements and a
