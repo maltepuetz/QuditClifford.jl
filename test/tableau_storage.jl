@@ -351,6 +351,28 @@ end
     end
 end
 
+# `_copy_block!` copies a block with no padding rows in one call; the column
+# offsets of both views must carry over, and nothing outside the destination
+# view may change. Padded parents take the copy column by column.
+@testset "block copy keeps column offsets" begin
+    for (T, nr) in ((UInt8, 5), (UInt64, 1), (Int, 3), (UInt8, ts_QC._padded_rows(130, 1) - 1))
+        P = rand(Xoshiro(nr), T, nr, 9)
+        Q = fill(T(7), nr, 8)
+        Q0 = copy(Q)
+        src = view(P, Base.OneTo(nr), 3:5)
+        dst = view(Q, Base.OneTo(nr), 2:4)
+        @test ts_QC._copy_block!(dst, src) === dst
+        @test Q[:, 2:4] == P[:, 3:5]
+        @test Q[:, [1; 5:8]] == Q0[:, [1; 5:8]]
+        # Fewer rows than the parent: the column-by-column copy.
+        Q .= Q0
+        r = max(1, nr - 1)
+        ts_QC._copy_block!(view(Q, Base.OneTo(r), 4:6), view(P, Base.OneTo(r), 1:3))
+        @test Q[1:r, 4:6] == P[1:r, 1:3]
+        @test Q[(r + 1):nr, :] == Q0[(r + 1):nr, :] && Q[:, [1:3; 7:8]] == Q0[:, [1:3; 7:8]]
+    end
+end
+
 @testset "copy shares no storage" begin
     for (label, TT) in ts_TYPES, d in (2, 3), sp in (true, false)
         n = 4
