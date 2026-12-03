@@ -830,6 +830,59 @@ end
     end
 end
 
+# Two tableaux of one layout with the same generators, phases, caches and flags.
+ly_same_tab(a, b) = a.m == b.m && a.phase == b.phase && a.xdotz_cache == b.xdotz_cache &&
+    a.iscanonical == b.iscanonical && ly_matrices(a) == ly_matrices(b)
+
+# Every stored support bound covers its generator's actual endpoints.
+ly_bounds_ok(t) = all(t.support_lo[i] <= lo && hi <= t.support_hi[i]
+                      for (i, (lo, hi)) in enumerate(stabilizer_endpoints(t)) if lo <= hi)
+
+ly_dephase_qm_allocs(t, op, div) = @allocated ly_QC._dephase_qm!(t, ly_QC.QuditMajor(), op, div)
+
+@testset "qudit-major dephase! sparse and dense updates against the generic function" begin
+    # Divisor 1 takes the sparse update whenever a generator other than the
+    # pivot anticommutes, `typemax(Int)` the dense one. The dense update visits
+    # only the rows from the first to the last receiver. Each step dephases the
+    # qudit-major tableau through both, and through `_dephase_generic!` on a
+    # qudit-major and a generator-major copy. Sequences of X and Z on one site
+    # (a partial trace) drive `m` down to the point where the last generator is
+    # often the pivot or one of the receivers.
+    L, G = ly_QC.QuditMajor(), ly_QC.GeneratorMajor()
+    for TT in (StabilizerTableau, DestabilizerTableau), d in (2, 3, 31), E in ly_eltypes(d),
+        storephase in (true, false), kind in (:monitored, :random)
+        n = 40
+        g = ly_fixture(TT, d, n, E, storephase, kind, 17d + n)
+        q = qudit_major!(copy(g))
+        a, b, r = copy(q), copy(q), copy(q)
+        rng = Xoshiro(3d)
+        ok = true
+        for i in 1:60
+            ops = if isodd(i)
+                (ly_measure_op(rng, d, n, i),)
+            else
+                s = rand(rng, 1:n)
+                (SinglePauli(s, 1, 0), SinglePauli(s, 0, 1))
+            end
+            for op in ops
+                ly_QC._dephase_qm!(a, L, op, 1)
+                ly_QC._dephase_qm!(b, L, op, typemax(Int))
+                ly_QC._dephase_generic!(r, L, op)
+                ly_QC._dephase_generic!(g, G, op)
+            end
+            ok &= ly_same_tab(a, r) && ly_same_tab(b, r) && ly_same_full(g, a) &&
+                  ly_bounds_ok(a) && ly_bounds_ok(b) && st_capacity_zero(a) && st_capacity_zero(b)
+            ok || (@error "qudit-major dephase! differs" TT d E storephase kind i; break)
+        end
+        @test ok
+        # Both paths allocate nothing, on a state where the first X dephasing
+        # has a pivot and receivers.
+        t = qudit_major!(ly_fixture(TT, d, n, E, storephase, :random, 5d))
+        @test ly_allocs(ly_dephase_qm_allocs, t, SinglePauli(3, 1, 0), 1) == 0
+        @test ly_allocs(ly_dephase_qm_allocs, t, SinglePauli(3, 1, 0), typemax(Int)) == 0
+    end
+end
+
 @testset "_move_clear_gen! on the support sites" begin
     # Generators `j` and `k` vanish outside `lo:hi`; moving `k` into `j` and
     # clearing `k` on those sites only equals the whole-generator move and
