@@ -19,11 +19,16 @@
 #   `Σ_j a_j x_j[q] S_j[q]` with the exclusive prefix sum
 #   `S_j[q] = Σ_{i<j} a_i z_i[q]` down the column. Without a valid
 #   `xdotz_cache` (a `StabilizerTableau` that is not canonical) the products
-#   `x_j·z_j` come from the same column pass.
+#   `x_j·z_j` come from the same column pass. With one nonzero coefficient,
+#   as for a measured site's own operator, there is no cross term and no pass.
 # - the append hook: the new dual `v = e - Σ_j t_j D_j` qudit by qudit, the
 #   pairings `t_j` being column `q` of the generators; it is written only on
 #   its support, since its row is zeroed capacity, and the supports and
 #   `x·z` of the new generator are read within its support bounds.
+#
+# The in-span test and the phase read only the columns within the support
+# bounds of the generators with nonzero coefficients: outside them the
+# residual is the operand, and no column adds to the phase.
 #
 # Every value is the generic one reduced mod `d`, so the results are those of
 # the generic steps bit for bit. When the coefficients (or pairings) are
@@ -113,9 +118,15 @@ end
     return s
 end
 
+# `s mod d`, without a division at d = 2.
+@inline _qm_rem(s::UInt64, d::Int) = d == 2 ? s & one(UInt64) : s % UInt64(d)
+
 # `mod(r - s, d)` for a reduced `r` and an unreduced sum `s`.
-@inline _qm_sub_reduced(r::Int, s::UInt64, d::Int) =
-    iszero(s) ? r : mod(r - Int(s % UInt64(d)), d)
+@inline function _qm_sub_reduced(r::Int, s::UInt64, d::Int)
+    iszero(s) && return r
+    v = r - Int(_qm_rem(s, d))
+    return v < 0 ? v + d : v
+end
 
 # The indices `j ∈ 1:m` of the nonzero coefficients into `idx[1:k]`; returns `k`.
 @inline function _qm_list_coeffs!(idx::Vector{Int}, cvec::Vector{Int}, m::Int)
@@ -127,6 +138,28 @@ end
         end
     end
     return k
+end
+
+# The sites `lo:hi` that hold the support of every listed generator, from
+# their support bounds; empty (`lo > hi`) when none has support. Every other
+# column of a listed generator is zero.
+@inline function _qm_listed_hull(tab::AbstractTableau, idx::Vector{Int}, k::Int)
+    lo = tab.n + 1
+    hi = 0
+    @inbounds for t in 1:k
+        j = idx[t]
+        lo = min(lo, tab.support_lo[j])
+        hi = max(hi, tab.support_hi[j])
+    end
+    return max(lo, 1), min(hi, tab.n)
+end
+
+# Whether the operand part of `res` is zero on the sites `qs`.
+@inline function _qm_res_zero(res::Vector{Int}, n::Int, qs::UnitRange{Int})
+    @inbounds for q in qs
+        (res[q] | res[n + q]) == 0 || return false
+    end
+    return true
 end
 
 # The coefficients `1:m` in the storage element type, in column `col` of
@@ -164,14 +197,12 @@ function _qm_in_span!(tab::AbstractTableau, L::QuditMajor, stab::_QMBlock, op, d
     cvec = tab.c_workspace
     idx = tab.zacc_workspace
     k = _qm_list_coeffs!(idx, cvec, m)
-    if k == 0
-        # The residual is the operand.
-        @inbounds for i in 1:(2n)
-            res[i] == 0 || return false
-        end
-    elseif k > m ÷ div
+    # Outside the generators' hull `lo:hi` the residual is the operand.
+    lo, hi = k == 0 ? (n + 1, n) : _qm_listed_hull(tab, idx, k)
+    _qm_res_zero(res, n, 1:(lo - 1)) || return false
+    if k > m ÷ div
         a = _qm_coeffs_eltype!(tab, cvec, m, 1)
-        @inbounds for q in 1:n
+        @inbounds for q in lo:hi
             rx = _qm_sub_reduced(res[q], _qm_dot(a, _qm_xcol(stab, q, m), chunk), d)
             rz = _qm_sub_reduced(res[n + q], _qm_dot(a, _qm_zcol(stab, q, m), chunk), d)
             res[q] = rx
@@ -179,7 +210,7 @@ function _qm_in_span!(tab::AbstractTableau, L::QuditMajor, stab::_QMBlock, op, d
             (rx | rz) == 0 || return false
         end
     else
-        @inbounds for q in 1:n
+        @inbounds for q in lo:hi
             rx = _qm_sub_reduced(res[q], _qm_dot_listed(cvec, _qm_xcol(stab, q, m), idx, k), d)
             rz = _qm_sub_reduced(res[n + q], _qm_dot_listed(cvec, _qm_zcol(stab, q, m), idx, k), d)
             res[q] = rx
@@ -187,7 +218,7 @@ function _qm_in_span!(tab::AbstractTableau, L::QuditMajor, stab::_QMBlock, op, d
             (rx | rz) == 0 || return false
         end
     end
-    return true
+    return _qm_res_zero(res, n, (max(hi, lo - 1) + 1):n)
 end
 
 #############################################################
@@ -201,14 +232,13 @@ _qm_phase_exponent!(tab::AbstractTableau, L::QuditMajor, ::BitBlock, ::Int, ::In
     _phase_exponent_generic!(tab, L)
 
 # The cross term `Σ_j a_j x_j S_j` of one column over rows `1:m`, and the sum
-# `Σ_j w_j x_j z_j` when `w` is given, both reduced mod `d`. The exclusive
+# `Σ_j w_j x_j z_j` when `w` is given (0 otherwise), each below `m d`. The exclusive
 # prefix sums `S_j` go into `buf` (an `Int` vector, read back as `UInt32`), a
 # run of `B` rows at a time; between runs both sums are reduced. Entries are
 # below `d ≤ 65536`, so `% UInt32` is exact and so are their products.
 @inline function _qm_cross_column(a::AbstractVector{E}, w::Union{Nothing,AbstractVector{E}},
                                   x::AbstractVector{E}, z::AbstractVector{E},
                                   buf::Vector{Int}, m::Int, d::Int, B::Int) where {E}
-    du = UInt64(d)
     S = zero(UInt32)
     cr = zero(UInt64)
     xz = zero(UInt64)
@@ -224,26 +254,25 @@ _qm_phase_exponent!(tab::AbstractTableau, L::QuditMajor, ::BitBlock, ::Int, ::In
         @simd for j in (j0 + 1):j1
             t += UInt64((a[j] % UInt32) * (x[j] % UInt32)) * UInt64(buf[j] % UInt32)
         end
-        cr = (cr + t % du) % du
+        cr += _qm_rem(t, d)
         if w !== nothing
             u = zero(UInt64)
             @simd for j in (j0 + 1):j1
                 u += (w[j] % UInt64) * UInt64((x[j] % UInt32) * (z[j] % UInt32))
             end
-            xz = (xz + u % du) % du
+            xz += _qm_rem(u, d)
         end
         S = s % UInt32(d)
         j0 = j1
     end
-    return Int(cr), Int(xz)
+    return cr, xz
 end
 
 # The same over the listed rows `idx[1:k]` (increasing), with the reduced
-# coefficients `c` and the weights `w` (`Int`, or `nothing`).
+# coefficients `c` and the weights `w` (`Int`, or `nothing`); each sum below `d`.
 @inline function _qm_cross_column_listed(c::Vector{Int}, w::Union{Nothing,AbstractVector},
                                          x::AbstractVector, z::AbstractVector,
                                          idx::Vector{Int}, k::Int, d::Int, B::Int)
-    du = UInt64(d)
     S = zero(UInt64)
     cr = zero(UInt64)
     xz = zero(UInt64)
@@ -258,38 +287,44 @@ end
         w === nothing || (xz += (w[j] % UInt64) * xj * zj)
         r += 1
         if r == B
-            S %= du
-            cr %= du
-            xz %= du
+            S = _qm_rem(S, d)
+            cr = _qm_rem(cr, d)
+            w === nothing || (xz = _qm_rem(xz, d))
             r = 0
         end
     end
-    return Int(cr % du), Int(xz % du)
+    return _qm_rem(cr, d), (w === nothing ? zero(UInt64) : _qm_rem(xz, d))
 end
 
-# The cross term and the weighted x·z sum over every column, reduced mod `d`.
+# The cross term and the weighted x·z sum over the columns `qs`, reduced mod `d`.
+# A column adds less than `m d` to either sum, which is reduced before it
+# could pass `2^63`.
 function _qm_cross_dense(stab::_QMBlock, a::AbstractVector, w, buf::Vector{Int},
-                         n::Int, m::Int, d::Int, B::Int)
-    cross = 0
-    xz = 0
-    @inbounds for q in 1:n
+                         qs::UnitRange{Int}, m::Int, d::Int, B::Int)
+    cross = zero(UInt64)
+    xz = zero(UInt64)
+    lim = typemax(UInt64) >> 1
+    @inbounds for q in qs
         c, s = _qm_cross_column(a, w, _qm_xcol(stab, q, m), _qm_zcol(stab, q, m), buf, m, d, B)
-        cross = mod(cross + c, d)
-        xz = mod(xz + s, d)
+        cross += c
+        xz += s
+        cross > lim && (cross = _qm_rem(cross, d))
+        xz > lim && (xz = _qm_rem(xz, d))
     end
-    return cross, xz
+    return Int(_qm_rem(cross, d)), Int(_qm_rem(xz, d))
 end
 function _qm_cross_listed(stab::_QMBlock, cvec::Vector{Int}, w, idx::Vector{Int}, k::Int,
-                          n::Int, m::Int, d::Int, B::Int)
-    cross = 0
-    xz = 0
-    @inbounds for q in 1:n
+                          qs::UnitRange{Int}, m::Int, d::Int, B::Int)
+    cross = zero(UInt64)
+    xz = zero(UInt64)
+    @inbounds for q in qs
         c, s = _qm_cross_column_listed(cvec, w, _qm_xcol(stab, q, m), _qm_zcol(stab, q, m),
                                        idx, k, d, B)
-        cross = mod(cross + c, d)
-        xz = mod(xz + s, d)
+        # Each column adds less than `d ≤ 65536` and `n < 2^47`, so neither wraps.
+        cross += c
+        xz += s
     end
-    return cross, xz
+    return Int(_qm_rem(cross, d)), Int(_qm_rem(xz, d))
 end
 
 # `div` sets the listed-rows cutoff and `blk` the rows per reduction (0 for
@@ -329,7 +364,13 @@ function _qm_phase_exponent!(tab::AbstractTableau, L::QuditMajor, stab::_QMBlock
 
     # The products x_j·z_j still to be summed, weighted by C(a_j, 2).
     weigh = !cached && d != 2
-    if k > m ÷ div
+    if k == 1
+        # No pair i < j: the cross term is 0, and one row gives x_j·z_j.
+        cross = 0
+        j = idx[1]
+        xz = weigh ? mod(binom2_mod_oddprime(cvec[j], d, inv2) * dot_xz_col(stab, j, d), d) : 0
+    elseif k > m ÷ div
+        qs = UnitRange(_qm_listed_hull(tab, idx, k)...)
         a = _qm_coeffs_eltype!(tab, cvec, m, 1)
         if weigh
             w = view(tab.coeff_workspace, 1:m, 2)
@@ -337,11 +378,12 @@ function _qm_phase_exponent!(tab::AbstractTableau, L::QuditMajor, stab::_QMBlock
             @inbounds for j in 1:m
                 w[j] = binom2_mod_oddprime(cvec[j], d, inv2) % E
             end
-            cross, xz = _qm_cross_dense(stab, a, w, tab.res_workspace, n, m, d, B)
+            cross, xz = _qm_cross_dense(stab, a, w, tab.res_workspace, qs, m, d, B)
         else
-            cross, xz = _qm_cross_dense(stab, a, nothing, tab.res_workspace, n, m, d, B)
+            cross, xz = _qm_cross_dense(stab, a, nothing, tab.res_workspace, qs, m, d, B)
         end
     else
+        qs = UnitRange(_qm_listed_hull(tab, idx, k)...)
         if weigh
             # zacc_workspace holds the list; the weights go into res_workspace,
             # whose residual is dead once the operand is known to be in span.
@@ -350,9 +392,9 @@ function _qm_phase_exponent!(tab::AbstractTableau, L::QuditMajor, stab::_QMBlock
                 j = idx[t]
                 w[j] = binom2_mod_oddprime(cvec[j], d, inv2)
             end
-            cross, xz = _qm_cross_listed(stab, cvec, w, idx, k, n, m, d, B)
+            cross, xz = _qm_cross_listed(stab, cvec, w, idx, k, qs, m, d, B)
         else
-            cross, xz = _qm_cross_listed(stab, cvec, nothing, idx, k, n, m, d, B)
+            cross, xz = _qm_cross_listed(stab, cvec, nothing, idx, k, qs, m, d, B)
         end
     end
     d == 2 && return mod(lin + 2 * cross, 4)

@@ -229,14 +229,15 @@ sq_nonzero(t) = count(!iszero, view(t.c_workspace, 1:t.m))
                 ok &= SQ._qm_phase_exponent!(t, L, stab, div, blk) == k_ref
                 (fits && storephase && k > 0) || continue
                 weigh = d != 2 && !(TT === DestabilizerTableau || t.iscanonical)
-                hit(Symbol(div == 1 ? :phase_listed : :phase_dense, weigh ? :_weighted : :_cached))
+                path = k == 1 ? :phase_single : div == 1 ? :phase_listed : :phase_dense
+                hit(Symbol(path, weigh ? :_weighted : :_cached))
             end
             ok || (@error "kernel differs" TT d E storephase kind trial op; break)
         end
         @test ok
     end
-    for key in (:res_zero, :res_listed, :res_dense, :phase_listed_weighted, :phase_listed_cached,
-                :phase_dense_weighted, :phase_dense_cached)
+    for key in (:res_zero, :res_listed, :res_dense, :phase_single_weighted, :phase_single_cached,
+                :phase_listed_weighted, :phase_listed_cached, :phase_dense_weighted, :phase_dense_cached)
         @test get(hits, key, 0) > 0
     end
     Sys.WORD_SIZE == 64 && @test get(hits, :fallback, 0) > 0
