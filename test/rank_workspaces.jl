@@ -572,6 +572,43 @@ rw_qm_allocs(ws, bit, P, qb, m, d, sites, all_sites) = (
     end
 end
 
+# The copies out of a qudit-major `UInt8` block into a `UInt8` workspace are
+# SIMD byte transposes (src/byte_transpose.jl); the copies above compare them
+# with the generator-major ones.
+@testset "qudit-major UInt8 copies are the byte transposes" begin
+    for E in (UInt8, UInt16, Int)
+        A = RW._padded_block(E, 4, 0)
+        B = typeof(RW.XZBlock{RW.QuditMajor}(A, A))
+        W = Matrix{E}
+        own(f, args...) = Base.unwrap_unionall(which(f, (W, B, args...)).sig).parameters[3] == RW._QMBytes
+        @test own(RW._copy_sites!, Int, Vector{Int}, Int, Int) == (E === UInt8)
+        @test own(RW._copy_sites_interleaved!, Int, UnitRange{Int}) == (E === UInt8)
+    end
+    # Rows on both sides of a tile and of a 128 × 256 block, each source column
+    # read at a different offset; fewer than 16 rows (n < 8, or N < 8), where
+    # no tile fits; entries of 0x80 and above (d = 251); padded blocks and
+    # blocks in plain matrices.
+    rng = Xoshiro(20261203)
+    for n in (5, 12, 16, 17, 271), m in (n, n - 1, 8, 9)
+        m <= n || continue
+        gb, pb = rw_block_pair(rng, UInt8, 251, n)
+        for qb in (pb, RW.XZBlock{RW.QuditMajor}(Matrix(pb.x), Matrix(pb.z)))
+            for sites in (randperm(rng, n), randperm(rng, n)[1:min(n, 131)], randperm(rng, n)[1:min(n, 5)]),
+                offset in (0, 5)
+                N = length(sites)
+                wg, wq, rg, rq = rw_both(UInt8, 2n + 7, n, gb, qb) do ws, b
+                    RW._copy_sites!(ws, b, m, sites, N, offset)
+                end
+                @test wg == wq && rg == rq
+            end
+            wg, wq, _, _ = rw_both(UInt8, 2n, n, gb, qb) do ws, b
+                RW._copy_sites_interleaved!(ws, b, m, randperm(Xoshiro(n + m), n))
+            end
+            @test wg == wq
+        end
+    end
+end
+
 # The same random entries (generators m+1:n zero) as a `UInt8` block and as a
 # packed block, both in layout `L`.
 function rw_packed_pair(rng, L, n, m)

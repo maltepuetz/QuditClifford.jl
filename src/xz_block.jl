@@ -162,6 +162,10 @@ end
 const _GMBlock = XZBlock{GeneratorMajor}
 const _QMBlock = XZBlock{QuditMajor}
 
+# A qudit-major block of contiguous `UInt8` columns, which the copies out of it
+# transpose in SIMD registers (src/byte_transpose.jl).
+const _QMBytes = XZBlock{QuditMajor, <:Union{Matrix{UInt8}, _BlockMatrix{UInt8}}}
+
 # A generator-major copy of `b` in fresh plain matrices, for code that works on
 # a private generator-major scratch whatever the layout of its source.
 _generator_major_copy(b::XZBlock{GeneratorMajor, <:_BlockMatrix{E}}) where {E} =
