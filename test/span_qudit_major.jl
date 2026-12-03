@@ -10,7 +10,8 @@ include(joinpath(@__DIR__, "env_switch.jl"))
 # both tableau types, every element type, with and without phases. Then each
 # internal path forced through the kernels' cutoff arguments against the
 # generic steps: the dense coefficients of a DestabilizerTableau, the in-span
-# test and the phase pass. Then the kernels' allocations.
+# test, the phase pass, and the in-span phase taken from the operand
+# (commuting generators, odd d). Then the kernels' allocations.
 
 const SQ = QuditClifford
 const SQ_QM = SQ.QuditMajor()
@@ -242,13 +243,21 @@ sq_nonzero(t) = count(!iszero, view(t.c_workspace, 1:t.m))
                 path = k == 1 ? :phase_single : div == 1 ? :phase_listed : :phase_dense
                 hit(Symbol(path, weigh ? :_weighted : :_cached))
             end
+            # In span, the phase from the operand (commuting generators) or
+            # the column pass.
+            if in_ref
+                ok &= SQ._phase_exponent_in_span!(t, L, op) == k_ref
+                cached = TT === DestabilizerTableau || t.iscanonical
+                storephase &&
+                    hit(d != 2 && cached ? :inspan_commuting : :inspan_columns)
+            end
             ok || (@error "kernel differs" TT d E storephase kind trial op; break)
         end
         @test ok
     end
     for key in (:res_zero, :res_listed, :res_dense, :phase_single_weighted, :phase_single_cached,
                 :phase_listed_weighted, :phase_listed_cached, :phase_dense_weighted, :phase_dense_cached,
-                :coeffs_columns)
+                :inspan_commuting, :inspan_columns, :coeffs_columns)
         @test get(hits, key, 0) > 0
     end
     Sys.WORD_SIZE == 64 && @test get(hits, :fallback, 0) > 0

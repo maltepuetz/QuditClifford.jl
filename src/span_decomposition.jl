@@ -195,6 +195,15 @@ has a column kernel (src/span_qudit_major.jl).
 @inline phase_exponent_from_coeffs!(tab::AbstractTableau, L::TableauLayout) =
     _phase_exponent_generic!(tab, L)
 
+# The phase exponent of `∏_j g_j^{c[j]}` once the product is known to equal
+# `op` up to phase (its residual vanished, or a verified solve gave the
+# coefficients): the step `expect_int!` and the deterministic branch of
+# `measure!` take. Qudit-major unpacked storage at odd `d` computes it from
+# `op` in `O(m)`, by the commutation of the generators
+# (src/span_qudit_major.jl); everything else multiplies the generators out.
+@inline _phase_exponent_in_span!(tab::AbstractTableau, L::TableauLayout, op) =
+    phase_exponent_from_coeffs!(tab, L)
+
 @inline function _phase_exponent_generic!(tab::AbstractTableau, L::TableauLayout)
     n = tab.n
     m = tab.m

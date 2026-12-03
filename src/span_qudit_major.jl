@@ -35,11 +35,36 @@
 # residual is the operand, and no column adds to the phase.
 #
 # Every value is the generic one reduced mod `d`, so the results are those of
-# the generic steps bit for bit. When the coefficients (or pairings) are
+# the generic steps bit for bit, with one exception, the in-span phase below.
+# When the coefficients (or pairings) are
 # dense, a column is read whole as a contiguous dot product; when at most
 # `m ÷ div` are nonzero, only their rows are read (`_QM_SPAN_DIV`,
 # `_QM_PHASE_DIV`). Sums run unreduced in `UInt32`/`UInt64` within the bounds
 # below; outside them (`d > 65536`, with `eltype = Int`) the generic steps run.
+#
+# In-span phase on commuting generators (`_phase_exponent_in_span!`). Once
+# the product `∏_j g_j^{a_j}` is known to equal the operand up to phase, odd
+# `d` with a valid `xdotz_cache` needs no column pass. With the symmetric
+# Weyl operators `W(v) = ω^{x·z/2} X^x Z^z` (`1/2` the inverse of 2 mod `d`),
+# `W(u) W(v) = ω^{⟨u,v⟩/2} W(u + v)` for the symplectic form
+# `⟨u,v⟩ = z_u·x_v - x_u·z_v`, and `W(v)^a = W(a v)`. Generators commute, so
+# their `W` multiply without a phase, and with `g_j = ω^{k_j - x_j·z_j/2} W(v_j)`
+#
+#     k = Σ_j a_j (k_j - x_j·z_j / 2) + x·z / 2   (mod d),
+#
+# where `x·z` is the operand's, the product's X and Z parts being the
+# operand's. That is `O(m)` with the cached `x_j·z_j` (`O(m + n)` for a dense
+# operand) instead of the `O(km)` to `O(nm)` cross term, and equal to the
+# generic phase whenever the generators commute pairwise mod `d`, which every
+# tableau does that its constructors checked or its operations produced. A
+# tableau built with `check = false` whose generators do not commute gets a
+# different phase from the generic steps, as from the packed pure-state
+# shortcut (`_bit_pure_phase_only`, src/span_decomposition_bits.jl) and the
+# generic pure-state test without phases: the generator contract (manual,
+# "The generator contract") is the caller's there, and the product of
+# noncommuting generators depends on its order anyway. At `d = 2` there is
+# no `1/2`, a `StabilizerTableau` that is not canonical has no valid cache,
+# and other operand types have no `x·z` here; they keep the column pass.
 #
 # Workspaces: `c_workspace` holds the coefficients on entry; `zacc_workspace`
 # the indices of the nonzero ones (then, in the hook, the new dual's sites);
@@ -455,6 +480,69 @@ function _qm_phase_exponent!(tab::AbstractTableau, L::QuditMajor, stab::_QMBlock
     end
     d == 2 && return mod(lin + 2 * cross, 4)
     return mod(lin + xz + cross, d)
+end
+
+_phase_exponent_in_span!(tab::AbstractTableau, L::QuditMajor, op) =
+    _qm_phase_in_span!(tab, L, _stab(tab, L), op)
+
+_qm_phase_in_span!(tab::AbstractTableau, L::QuditMajor, ::BitBlock, op) =
+    phase_exponent_from_coeffs!(tab, L)
+
+# The phase from the operand by the commutation of the generators (see the
+# header), where it applies; the column pass otherwise.
+function _qm_phase_in_span!(tab::AbstractTableau, L::QuditMajor, stab::_QMBlock, op)
+    tab.storephase || return 0
+    d = tab.d
+    if d == 2 || !(tab isa DestabilizerTableau || tab.iscanonical) || !_qm_has_operand_xz(op)
+        return phase_exponent_from_coeffs!(tab, L)
+    end
+    return _qm_commuting_phase(tab, _qm_operand_xz(op, d))
+end
+
+# `Σ_j a_j (k_j - x_j·z_j / 2) + opxz / 2 (mod d)` over generators `1:m`, for
+# odd `d`, the reduced coefficients in `c_workspace` and the cached `x_j·z_j`.
+# Every product is of two reduced values, within the package's
+# `(d-1)^2 ≤ typemax(Int)`.
+function _qm_commuting_phase(tab::AbstractTableau, opxz::Int)
+    d = tab.d
+    m = tab.m
+    inv2 = tab.inversemod(2, d)
+    cvec = tab.c_workspace
+    phase = _phase(tab)
+    xdz = tab.xdotz_cache
+    k = 0
+    @inbounds for j in 1:m
+        aj = cvec[j]
+        aj == 0 && continue
+        kj = mod(phase[j] - mod(inv2 * xdz[j], d), d)
+        k = mod(k + aj * kj, d)
+    end
+    return mod(k + mod(inv2 * opxz, d), d)
+end
+
+# The operand's `x·z mod d`, for the operand types that `_qm_has_operand_xz`
+# accepts.
+@inline _qm_has_operand_xz(::Union{_BuiltinFewQuditPauli,GeneralPauli}) = true
+@inline _qm_has_operand_xz(::Any) = false
+
+@inline function _qm_operand_xz(op::_BuiltinFewQuditPauli, d::Int)
+    _, xs, zs, _ = _few_qudit_pauli_data(op)
+    s = 0
+    @inbounds for i in eachindex(xs, zs)
+        s = mod(s + mod(xs[i], d) * mod(zs[i], d), d)
+    end
+    return s
+end
+@inline function _qm_operand_xz(op::GeneralPauli, d::Int)
+    xz = op.xz
+    n = length(xz) ÷ 2
+    s = 0
+    @inbounds for q in 1:n
+        x = mod(xz[q], d)
+        x == 0 && continue
+        s = mod(s + x * mod(xz[n + q], d), d)
+    end
+    return s
 end
 
 #############################################################

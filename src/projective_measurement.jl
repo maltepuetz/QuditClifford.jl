@@ -826,7 +826,7 @@ function _measure_commuting!(rng::Random.AbstractRNG, tab::AbstractTableau, L::T
     if in_span
         # deterministic outcome, state unchanged
         if tab.storephase
-            return _deterministic_outcome(phase_exponent_from_coeffs!(tab, L), kop, d)
+            return _deterministic_outcome(_phase_exponent_in_span!(tab, L, op), kop, d)
         else
             return 0
         end

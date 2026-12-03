@@ -28,6 +28,11 @@ This costs `O(km)` for a sparse Pauli on `k` qudits, or `O(nm)` for a dense Paul
 A packed tableau (`eltype = Bits`) takes the same steps on 64 generators or
 qudits per word, with identical results. A pure qudit-major one uses the
 commutation test with phases too, and then computes only the phase.
+
+On unpacked qudit-major storage at odd `d`, the phase of an in-span `op` comes
+from `op` and the generators' cached `x·z` in `O(m)`, which relies on the
+generators commuting. A tableau built with `check=false` from generators that
+do not commute can get a different phase than with `layout = :generator`.
 """
 expect_int!(tab::AbstractTableau, op::AbstractPauli) = _expect_int!(tab, _layout_marker(tab), op)
 
@@ -49,7 +54,7 @@ function _expect_int_generic!(tab::AbstractTableau, L::TableauLayout, op::Abstra
     in_span_and_coeffs!(tab, L, op) || return -1
     tab.storephase || return 0
 
-    kacc = phase_exponent_from_coeffs!(tab, L)
+    kacc = _phase_exponent_in_span!(tab, L, op)
     d_phase = phase_modulus(d)
     return mod(mod(kP, d_phase) - kacc, d_phase)
 end
