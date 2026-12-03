@@ -35,7 +35,7 @@
 # kernels:
 #
 # - `dot_xz_ws_vs_col` and `dot_xz_col_vs_zacc`;
-# - `_rget`, `_gen_scale!` and the qudit-major `_swap_gens!`;
+# - `_rget`, `_gen_scale!`, `_move_gen!` and the qudit-major `_swap_gens!`;
 # - the four `_gen_xor!` with `_gen_addmul!` and `_gen_submul!`;
 # - `_gen_addmul_sites!` and `_gen_submul_sites!`;
 # - `_vec_submul!`, which `reset!` compiles into its append hook and never
@@ -404,6 +404,21 @@ function _move_gen!(b::_GMBits, j::Int, k::Int)
     return b
 end
 
+# Copy generator `k` into generator `j` and zero generator `k`, on the words
+# that hold the sites `lo:hi`; both vanish outside them.
+function _move_clear_gen!(b::_GMBits, j::Int, k::Int, lo::Int, hi::Int, ::Bool)
+    lo > hi && return b
+    words = _word_index(lo):_word_index(hi)
+    x, z = b.x, b.z
+    if j != k
+        @inbounds @simd for w in words
+            x[w, j] = x[w, k]
+            z[w, j] = z[w, k]
+        end
+    end
+    return _zero_gen!(b, k, words)
+end
+
 function _copy_gen!(v::AbstractVector{<:_StorageEltype}, b::_GMBits, j::Int)
     n = b.n
     @inbounds for w in axes(b.x, 1)
@@ -479,6 +494,43 @@ function _move_gen!(b::_QMBits, j::Int, k::Int)
     for A in (b.x, b.z)
         @inbounds for q in 1:b.n
             A[wj, q] = (A[wj, q] & mask) | (((A[wk, q] >> ok) & UInt64(1)) << oj)
+        end
+    end
+    return b
+end
+
+# One pass over the sites `lo:hi` that does both generators, with the store
+# modes of the unpacked qudit-major method: each site is a word column of its
+# own, and with `sparse` a word is written only where its bit changes.
+function _move_clear_gen!(b::_QMBits, j::Int, k::Int, lo::Int, hi::Int, sparse::Bool)
+    wj, oj = _word_index(j), _bit_offset(j)
+    wk, ok = _word_index(k), _bit_offset(k)
+    bj, bk = UInt64(1) << oj, UInt64(1) << ok
+    x, z = b.x, b.z
+    if j == k
+        @inbounds for q in lo:hi
+            x[wk, q] &= ~bk
+            z[wk, q] &= ~bk
+        end
+    elseif sparse
+        @inbounds for q in lo:hi
+            # Clear generator k first: when `wj == wk`, the reads of word
+            # `wj` below then see that.
+            xk, zk = x[wk, q], z[wk, q]
+            sx, sz = (xk >> ok) & UInt64(1), (zk >> ok) & UInt64(1)
+            sx == 0 || (x[wk, q] = xk & ~bk)
+            sz == 0 || (z[wk, q] = zk & ~bk)
+            xj, zj = x[wj, q], z[wj, q]
+            (xj >> oj) & UInt64(1) == sx || (x[wj, q] = xj ⊻ bj)
+            (zj >> oj) & UInt64(1) == sz || (z[wj, q] = zj ⊻ bj)
+        end
+    else
+        @inbounds for q in lo:hi
+            sx, sz = (x[wk, q] >> ok) & UInt64(1), (z[wk, q] >> ok) & UInt64(1)
+            x[wk, q] &= ~bk
+            z[wk, q] &= ~bk
+            x[wj, q] = (x[wj, q] & ~bj) | (sx << oj)
+            z[wj, q] = (z[wj, q] & ~bj) | (sz << oj)
         end
     end
     return b

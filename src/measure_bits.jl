@@ -281,7 +281,8 @@ function _dephase!(tab::_BitTableau, L::GeneratorMajor, op::AbstractPauli)
     pivot == 0 && return tab
     kws = tab.storephase ? _phase(tab)[pivot] : 0
     _gm_bit_absorb!(tab, stab, _bit_phase_planes(tab), _bit_cache(tab), ws, opc, pivot, m, kws)
-    _drop_generator!(tab, L, pivot)
+    # Generator-major ignores the store mode.
+    _drop_generator!(tab, L, pivot, true)
     tab.iscanonical = false
     return tab
 end
@@ -458,6 +459,15 @@ function _qm_bit_mask!(ws::Matrix{UInt64}, b::_QMBits, op::Vector{Int}, m::Int)
     return _qm_bit_pivot(ws, m)
 end
 
+# The number of set bits of the mask in column 1 of `ws`.
+@inline function _qm_bit_mask_count(ws::Matrix{UInt64}, m::Int)
+    k = 0
+    @inbounds for w in 1:_nwords(m)
+        k += count_ones(ws[w, 1])
+    end
+    return k
+end
+
 @inline function _qm_bit_pivot(ws::Matrix{UInt64}, m::Int)
     nwm = _nwords(m)
     nwm == 0 && return 0
@@ -518,9 +528,11 @@ function _qm_bit_absorb_plain!(tab::_BitStab, b::_QMBits, pivot::Int, m::Int, di
 end
 
 # Add the pivot into every other anticommuting generator. Measurement also
-# clears the old pivot before installing the operand. Only the destabilizer
-# hook needs a copy of the old pivot and the returned number of occupied sites.
-# The direct sparse update leaves the pivot scratch untouched and returns zero.
+# clears the old pivot before installing the operand. Returns the number of
+# sites the old pivot occupies, which the destabilizer hook and the store mode
+# of `dephase!`'s drop (`_sparse_drop`) use; only the hook needs the copy of
+# the old pivot. The direct sparse update leaves the pivot scratch untouched
+# and returns zero, so its drop writes only the changes.
 function _qm_bit_absorb!(tab::_BitTableau, b::_QMBits, pivot::Int, m::Int, div::Int,
                          clear::Bool = false)
     wp, bp = _word_index(pivot), (UInt64(1) << _bit_offset(pivot))
@@ -712,8 +724,11 @@ function _dephase!(tab::_BitTableau, L::QuditMajor, op::AbstractPauli)
     stab = _stab(tab, L)
     pivot = _qm_bit_mask!(tab.word_workspace, stab, opc, m)
     pivot == 0 && return tab
-    _qm_bit_absorb!(tab, stab, pivot, m, _BIT_QM_SPARSE_DIV)
-    _drop_generator!(tab, L, pivot)
+    # The pivot's occupied sites, or 0 from the update of a phase-free
+    # stabilizer tableau, which does not count them; the receivers are the
+    # bits left in the mask, from which the update removed the pivot.
+    np = _qm_bit_absorb!(tab, stab, pivot, m, _BIT_QM_SPARSE_DIV)
+    _drop_generator!(tab, L, pivot, _sparse_drop(tab, np, _qm_bit_mask_count(tab.word_workspace, m)))
     tab.iscanonical = false
     return tab
 end

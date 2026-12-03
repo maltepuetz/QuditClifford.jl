@@ -6,6 +6,8 @@ include(joinpath(@__DIR__, "env_switch.jl"))
 # The `ly_` helpers shared with the gate-kernel files live in
 # test/layout_helpers.jl.
 isdefined(Main, :ly_check_gate_stream) || include(joinpath(@__DIR__, "layout_helpers.jl"))
+# `st_capacity_zero` and `st_padding_zero` live in test/storage_helpers.jl.
+isdefined(Main, :st_padding_zero) || include(joinpath(@__DIR__, "storage_helpers.jl"))
 
 # The raw X and Z blocks of a tableau, destabilizers included.
 ly_blocks(tab::StabilizerTableau) = (tab.stab_x, tab.stab_z)
@@ -825,5 +827,151 @@ end
         @test ly_allocs(ly_canonicalize_allocs, g) == 0
         @test ly_allocs(ly_dephase_allocs, g, SinglePauli(5, 1, 0)) == 0
         @test ly_allocs(ly_traceout_allocs, g, [3, 9]) == 0
+    end
+end
+
+# Two tableaux of one layout with the same generators, phases, caches and flags.
+ly_same_tab(a, b) = a.m == b.m && a.phase == b.phase && a.xdotz_cache == b.xdotz_cache &&
+    a.iscanonical == b.iscanonical && ly_matrices(a) == ly_matrices(b)
+
+# Every stored support bound covers its generator's actual endpoints.
+ly_bounds_ok(t) = all(t.support_lo[i] <= lo && hi <= t.support_hi[i]
+                      for (i, (lo, hi)) in enumerate(stabilizer_endpoints(t)) if lo <= hi)
+
+# The same stored support bounds, in every slot including the inactive ones.
+ly_same_bounds(a, b) = a.support_lo == b.support_lo && a.support_hi == b.support_hi &&
+    a.only_bounded_col == b.only_bounded_col
+
+ly_dephase_qm_allocs(t, op, div) = @allocated ly_QC._dephase_qm!(t, ly_QC.QuditMajor(), op, div)
+
+@testset "qudit-major dephase! sparse and dense updates against the generic function" begin
+    # Divisor 1 takes the sparse update whenever a generator other than the
+    # pivot anticommutes, `typemax(Int)` the dense one. The dense update visits
+    # only the rows from the first to the last receiver. Each step dephases the
+    # qudit-major tableau through both, and through `_dephase_generic!` on a
+    # qudit-major and a generator-major copy. Sequences of X and Z on one site
+    # (a partial trace) drive `m` down to the point where the last generator is
+    # often the pivot or one of the receivers.
+    L, G = ly_QC.QuditMajor(), ly_QC.GeneratorMajor()
+    for TT in (StabilizerTableau, DestabilizerTableau), d in (2, 3, 31), E in ly_eltypes(d),
+        storephase in (true, false), kind in (:monitored, :random)
+        n = 40
+        g = ly_fixture(TT, d, n, E, storephase, kind, 17d + n)
+        q = qudit_major!(copy(g))
+        a, b, r = copy(q), copy(q), copy(q)
+        rng = Xoshiro(3d)
+        ok = true
+        for i in 1:60
+            ops = if isodd(i)
+                (ly_measure_op(rng, d, n, i),)
+            else
+                s = rand(rng, 1:n)
+                (SinglePauli(s, 1, 0), SinglePauli(s, 0, 1))
+            end
+            for op in ops
+                ly_QC._dephase_qm!(a, L, op, 1)
+                ly_QC._dephase_qm!(b, L, op, typemax(Int))
+                ly_QC._dephase_generic!(r, L, op)
+                ly_QC._dephase_generic!(g, G, op)
+            end
+            ok &= ly_same_tab(a, r) && ly_same_tab(b, r) && ly_same_full(g, a) &&
+                  ly_same_bounds(a, r) && ly_same_bounds(b, r) && ly_same_bounds(g, a) &&
+                  ly_bounds_ok(a) && ly_bounds_ok(b) && st_capacity_zero(a) && st_capacity_zero(b)
+            ok || (@error "qudit-major dephase! differs" TT d E storephase kind i; break)
+        end
+        @test ok
+        # Both paths allocate nothing, on a state where the first X dephasing
+        # has a pivot and receivers.
+        t = qudit_major!(ly_fixture(TT, d, n, E, storephase, :random, 5d))
+        @test ly_allocs(ly_dephase_qm_allocs, t, SinglePauli(3, 1, 0), 1) == 0
+        @test ly_allocs(ly_dephase_qm_allocs, t, SinglePauli(3, 1, 0), typemax(Int)) == 0
+    end
+end
+
+@testset "packed qudit-major dephase! and traceout! in both drop store modes" begin
+    # At n = 340 a packed block takes more than 8 KiB, so the drop's store
+    # mode depends on the pivot and the receivers (`_sparse_drop`, tested
+    # directly below); the n = 40 cases above reach the sparse mode only
+    # with `Int` storage. Compared against generator-major `UInt8` storage
+    # after every call.
+    n = 340
+    for TT in (StabilizerTableau, DestabilizerTableau), storephase in (true, false),
+        kind in (:monitored, :random)
+        g = ly_fixture(TT, 2, n, UInt8, storephase, kind, 29)
+        q = qudit_major!(ly_fixture(TT, 2, n, Bits, storephase, kind, 29))
+        @test ly_QC._drop_block_bytes(q) > ly_QC._DENSE_DROP_BLOCK_BYTES >=
+              ly_QC._drop_block_bytes(ly_fixture(TT, 2, 40, Bits, storephase, :ghz, 1))
+        ok = ly_same_full(g, q)
+        rng = Xoshiro(31)
+        for i in 1:40
+            if isodd(i)
+                op = ly_measure_op(rng, 2, n, i)
+                dephase!(g, op)
+                dephase!(q, op)
+            else
+                s = randperm(rng, n)[1:4]
+                traceout!(g, s)
+                traceout!(q, s)
+            end
+            ok &= ly_same_full(g, q) && ly_same_bounds(g, q) && ly_bounds_ok(q) && st_padding_zero(q)
+            ok || (@error "packed qudit-major dephase! differs" TT storephase kind i; break)
+        end
+        @test ok
+    end
+end
+
+@testset "drop store mode and packed receiver count" begin
+    # Every entry is written on blocks of at most 8 KiB, and on larger ones
+    # when the pivot covers more than half of the sites while more than
+    # m ÷ 32 generators anticommuted; otherwise only the changes.
+    small = StabilizerTableau(3, 90; eltype = UInt8, layout = :qudit)   # 8100 bytes
+    big = StabilizerTableau(3, 91; eltype = UInt8, layout = :qudit)     # 8281 bytes
+    bits = DestabilizerTableau(2, 340; layout = :qudit)
+    @test ly_QC._drop_block_bytes(small) <= ly_QC._DENSE_DROP_BLOCK_BYTES < ly_QC._drop_block_bytes(big)
+    @test !ly_QC._sparse_drop(small, 0, 0)
+    for t in (big, bits)
+        n, kmax = t.n, t.m ÷ ly_QC._QM_SPARSE_UPDATE_DIV
+        @test ly_QC._sparse_drop(t, n ÷ 2, t.m)
+        @test ly_QC._sparse_drop(t, n, kmax)
+        @test !ly_QC._sparse_drop(t, n ÷ 2 + 1, kmax + 1)
+    end
+    # The receivers counted over the mask words of `m` generators: bits in
+    # the first and second word, none past them.
+    ws = zeros(UInt64, 3, 2)
+    ws[1, 1] = UInt64(0b1011)
+    ws[2, 1] = UInt64(1) << 63
+    @test ly_QC._qm_bit_mask_count(ws, 128) == 4
+    @test ly_QC._qm_bit_mask_count(ws, 64) == 3
+    @test ly_QC._qm_bit_mask_count(ws, 0) == 0
+end
+
+@testset "_move_clear_gen! on the support sites" begin
+    # Generators `j` and `k` vanish outside `lo:hi`; moving `k` into `j` and
+    # clearing `k` on those sites only, in either store mode, equals the
+    # whole-generator move and clear. Packed pairs share a word (1, 2), sit in neighbouring words (64,
+    # 65) or far apart; the site ranges cross word boundaries, are empty or
+    # cover every site.
+    for TT in (StabilizerTableau, DestabilizerTableau), layout in (:generator, :qudit),
+        E in (UInt8, UInt16, Int, Bits), n in (5, 70, 130)
+        d = E === Bits ? 2 : 3
+        t0 = TT(d, n; eltype = E, layout)
+        random_state!(Xoshiro(n), t0)
+        L = ly_QC._layout_marker(t0)
+        for (j, k) in ((1, 2), (2, 1), (64, 65), (65, 64), (3, n), (n, 3), (4, 4)),
+            (lo, hi) in ((1, n), (2, n - 1), (63, 66), (n, n), (3, 2)), sparse in (true, false)
+            (j <= n && k <= n && hi <= n) || continue
+            got, want = copy(t0), copy(t0)
+            for t in (got, want), s in 1:n, c in (j, k)
+                lo <= s <= hi && continue
+                ly_QC._xset!(ly_QC._stab(t, L), 0, s, c)
+                ly_QC._zset!(ly_QC._stab(t, L), 0, s, c)
+            end
+            ly_QC._move_clear_gen!(ly_QC._stab(got, L), j, k, lo, hi, sparse)
+            sw = ly_QC._stab(want, L)
+            j == k || ly_QC._move_gen!(sw, j, k)
+            ly_QC._zero_gen!(sw, k)
+            @test stabilizer_matrix(got) == stabilizer_matrix(want)
+            @test st_padding_zero(got)
+        end
     end
 end

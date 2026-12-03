@@ -61,6 +61,29 @@ dependency bump — carries the `skip-changelog` label instead.
 - At 4,096 sites, a step of 8,192 local `measure!` calls on the open Ising
   chain took 0.77 ms with a qudit-major packed-qubit `StabilizerTableau`
   and phases off, down from 55.4 ms (Julia 1.13.4, Intel Core i7-13700).
+- `dephase!`, `traceout!` and `reset!` on qudit-major tableaux are 1.03
+  to 2.6 times as fast, with the same results. From 512 sites, packed
+  qubit tableaux gain 1.2 to 2.6 times and `UInt8` tableaux at `d = 3`,
+  `5` and `31` 1.1 to 2.2 times. For example, `traceout!` of 256 of 2,048
+  qudits at `d = 31` takes 134 ms, down from 260 ms. Compared with
+  `layout = :generator` and `eltype = UInt8`, the three operations now
+  take 1.2 to 2.2 times as long at odd `d`, down from 1.3 to 3.9 times,
+  and 0.5 to 3.4 times at `d = 2` from 512 qubits, down from 0.9 to 5.4
+  times. Measured on the state after 64 brickwork layers of random
+  two-qudit gates with Z measurements at rate 0.15, `n` = 64 to 4,096,
+  with `dephase!` by single-site X operators and `traceout!` and `reset!`
+  on `n ÷ 8` random sites (minimum of two runs, Julia 1.13.4, Intel Core
+  i7-13700). A `dephase!` whose removed generator covers most sites while
+  few others anticommute, such as on a GHZ state, gains 1.1 to 1.8 times
+  but stays 5 to 32 times slower than generator-major storage at
+  1,024 and 4,096 sites.
+- Random outcomes of `measure!` on unpacked qudit-major tableaux update the
+  anticommuting generators in one pass per site. With `eltype = UInt8` at
+  `d = 31`, random Z, X and ZZ measurements on 512 and 2,048 qudits are 1.1
+  to 1.8 times as fast, and the monitored circuit at measurement rate 0.15
+  1.2 to 2.1 times. At `d = 3` the gain is up to 1.2 times at 2,048 qudits,
+  and at `d = 2` the times are unchanged; packed `Bits` storage has its own
+  kernel (Julia 1.13.4, Intel Core i7-13700).
 
 ### Changed
 

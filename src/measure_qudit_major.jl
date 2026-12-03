@@ -10,10 +10,12 @@
 # 2. the pivot, the first generator with a nonzero commutator, and its
 #    replacement by `op` (the generic pivot preparation, a strided row read).
 #    With no pivot, the generic commuting branch takes over;
-# 3. the multipliers `α_i = -c_i / c_p`, the cross terms `x_p·z_i` and
-#    `x_i·z_p` over the pivot's support columns, the phases and caches of the
-#    anticommuting generators, and the rank-1 update `col_q += α · g_p[q]` of
-#    every pivot-support column.
+# 3. the multipliers `α_i = -c_i / c_p`, then one pass over the pivot's
+#    support columns that adds each column's terms to the cross terms
+#    `x_p·z_i` and `x_i·z_p` and applies the rank-1 update
+#    `col_q += α · g_p[q]` to it, on the rows from the first to the last
+#    anticommuting generator; then the phases and caches of the anticommuting
+#    generators.
 #
 # When few generators anticommute, step 3 instead updates only their rows
 # through the generic site-restricted `_absorb_pivot_power!`. Both give the
@@ -35,9 +37,11 @@
 # do not depend on it.
 const _QM_SPARSE_UPDATE_DIV = 32
 
-# Rows `1:m` of the X and Z columns of qudit `q`.
-@inline _qm_xcol(b::_QMBlock, q::Int, m::Int) = view(b.x, 1:m, q)
-@inline _qm_zcol(b::_QMBlock, q::Int, m::Int) = view(b.z, 1:m, q)
+# The rows `rows` (`1:m` for an `Int`) of the X and Z columns of qudit `q`.
+@inline _qm_xcol(b::_QMBlock, q::Int, rows::UnitRange{Int}) = view(b.x, rows, q)
+@inline _qm_zcol(b::_QMBlock, q::Int, rows::UnitRange{Int}) = view(b.z, rows, q)
+@inline _qm_xcol(b::_QMBlock, q::Int, m::Int) = _qm_xcol(b, q, 1:m)
+@inline _qm_zcol(b::_QMBlock, q::Int, m::Int) = _qm_zcol(b, q, 1:m)
 
 # acc[j] += x_j[q]·z - z_j[q]·x (mod d) for the rows `j` of `acc`: the term of
 # qudit `q` in the symplectic pairing of every generator of `b` with a Pauli
@@ -150,6 +154,7 @@ end
 # Multiply every generator `i ≠ pivot` with commutator `c_i` (column 1 of
 # coeff_workspace) by g_p^{α_i}, α_i = -c_i / c_p, where g_p is the old pivot
 # generator held in pivot_workspace with its support in zacc_workspace.
+# Returns the number of those generators.
 function _qm_absorb_pivot!(tab::AbstractTableau, L::QuditMajor, pivot::Int,
                            pu::_PivotUpdate, div::Int)
     d = tab.d
@@ -168,7 +173,7 @@ function _qm_absorb_pivot!(tab::AbstractTableau, L::QuditMajor, pivot::Int,
     @inbounds alpha[pivot] = zero(eltype(alpha))
     idx = tab.c_workspace
     k = _qm_list_nonzero!(idx, alpha)
-    k == 0 && return nothing
+    k == 0 && return 0
     @inbounds for r in 1:k
         _include_support!(tab, idx[r], sites[1], sites[pu.nsupp])
     end
@@ -181,48 +186,47 @@ function _qm_absorb_pivot!(tab::AbstractTableau, L::QuditMajor, pivot::Int,
             i = idx[kk]
             _absorb_pivot_power!(tab, L, i, Int(alpha[i]), pus)
         end
-        return nothing
+        return k
     end
 
-    # Cross terms x_p·z_i in column 2 and, for a DestabilizerTableau,
-    # x_i·z_p in column 3, over the pivot's support columns. They read the old
-    # z and x of every generator i ≠ pivot, so they run before the rank-1
-    # update below.
+    # The rows from the first to the last receiver hold every nonzero α, so
+    # the rest of each column is left alone. Per pivot-support column,
+    # one pass reads the old z (x) entries into the cross terms x_p·z_i in
+    # column 2 (x_i·z_p in column 3, for a DestabilizerTableau) and then adds
+    # α · g_p[q]. Each column's contribution to the cross terms reads only its
+    # own old entries, so updating it right away gives the same sums as
+    # computing all cross terms first, and the column is still in L1 for the
+    # update. α lives in coeff_workspace, apart from the blocks; it is zero at
+    # the pivot and at every commuting generator, so those rows keep their
+    # entries.
+    rows = idx[1]:idx[k]
     track = tab isa DestabilizerTableau
-    cb = view(ws, 1:m, 2)
-    cz = view(ws, 1:m, 3)
-    if track || tab.storephase
-        fill!(cb, zero(eltype(cb)))
-        @inbounds for s in 1:pu.nsupp
-            q = sites[s]
-            addmul_mod!(cb, _qm_zcol(stab, q, m), Int(genws[q]), d)
-        end
-    end
-    if track
-        fill!(cz, zero(eltype(cz)))
-        @inbounds for s in 1:pu.nsupp
-            q = sites[s]
-            addmul_mod!(cz, _qm_xcol(stab, q, m), Int(genws[n+q]), d)
-        end
+    cross = track || tab.storephase
+    a = view(ws, rows, 1)
+    cb = view(ws, rows, 2)
+    cz = view(ws, rows, 3)
+    cross && fill!(cb, zero(eltype(cb)))
+    track && fill!(cz, zero(eltype(cz)))
+    @inbounds for s in 1:pu.nsupp
+        q = sites[s]
+        gx = Int(genws[q])
+        gz = Int(genws[n+q])
+        xq = _qm_xcol(stab, q, rows)
+        zq = _qm_zcol(stab, q, rows)
+        cross && addmul_mod!(cb, zq, gx, d)
+        track && addmul_mod!(cz, xq, gz, d)
+        addmul_mod!(xq, a, gx, d)
+        addmul_mod!(zq, a, gz, d)
     end
 
     # Phases and caches, one anticommuting generator at a time.
-    if track || tab.storephase
+    if cross
         @inbounds for kk in 1:k
             i = idx[kk]
-            _absorb_pivot_scalars!(tab, i, Int(alpha[i]), Int(cb[i]), track ? Int(cz[i]) : 0, pu)
+            _absorb_pivot_scalars!(tab, i, Int(ws[i, 1]), Int(ws[i, 2]), track ? Int(ws[i, 3]) : 0, pu)
         end
     end
-
-    # Rank-1 update of the pivot-support columns: col_q += α · g_p[q]. α is
-    # zero at the pivot and at every commuting generator, so those rows keep
-    # their entries. α lives in coeff_workspace, apart from the blocks.
-    @inbounds for s in 1:pu.nsupp
-        q = sites[s]
-        addmul_mod!(_qm_xcol(stab, q, m), alpha, Int(genws[q]), d)
-        addmul_mod!(_qm_zcol(stab, q, m), alpha, Int(genws[n+q]), d)
-    end
-    return nothing
+    return k
 end
 
 # The qudit-major form of the duals' orthogonalization: the pairings t_j go
@@ -280,7 +284,12 @@ end
 # the dense column product and the destabilizer caches the patch of
 # `_absorb_pivot_scalars!`, which equals their recomputation by
 # `_update_xdotz_cache!`, so the result is the generic one bit for bit.
-function _dephase!(tab::AbstractTableau, L::QuditMajor, op::AbstractPauli)
+_dephase!(tab::AbstractTableau, L::QuditMajor, op::AbstractPauli) =
+    _dephase_qm!(tab, L, op, _QM_SPARSE_UPDATE_DIV)
+
+# `div` sets the sparse-update cutoff of `_qm_absorb_pivot!`; every choice
+# gives the same result.
+function _dephase_qm!(tab::AbstractTableau, L::QuditMajor, op::AbstractPauli, div::Int)
     _check_pauli_support(tab, op)
     d = tab.d
     m = tab.m
@@ -292,8 +301,8 @@ function _dephase!(tab::AbstractTableau, L::QuditMajor, op::AbstractPauli)
     pivot == 0 && return tab
 
     pu = _prepare_pivot_update(tab, L, pivot, Int(comm[pivot]))
-    _qm_absorb_pivot!(tab, L, pivot, pu, _QM_SPARSE_UPDATE_DIV)
-    _drop_generator!(tab, L, pivot)
+    k = _qm_absorb_pivot!(tab, L, pivot, pu, div)
+    _drop_generator!(tab, L, pivot, _sparse_drop(tab, pu.nsupp, k))
     tab.iscanonical = false
     return tab
 end

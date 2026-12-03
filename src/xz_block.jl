@@ -292,11 +292,68 @@ function _swap_gens!(b::_QMBlock, i::Int, j::Int)
     return b
 end
 
-# Copy generator `k` into generator `j` (`j ≠ k`: distinct generators).
+# Copy generator `k` into generator `j` (`j ≠ k`: distinct generators). The
+# package drops generators with `_move_clear_gen!`; this leaf stays in the
+# block contract, and the tests use it as that leaf's reference.
 function _move_gen!(b::XZBlock, j::Int, k::Int)
     j == k && return b
     copyto!(_xgen(b, j), _xgen(b, k))
     copyto!(_zgen(b, j), _zgen(b, k))
+    return b
+end
+
+# Copy generator `k` into generator `j` and zero generator `k`, on the sites
+# `lo:hi` only: the caller guarantees that both vanish outside them. `j == k`
+# only zeroes it. `sparse` selects the qudit-major store mode (below); the
+# generator-major methods ignore it.
+#
+# Generator-major, both are contiguous columns. Plain loops: `copyto!` and
+# `fill!` on views cost about 25 ns more per call at n = 64 (i7-13700), which
+# showed in `dephase!` on small tableaux.
+function _move_clear_gen!(b::_GMBlock, j::Int, k::Int, lo::Int, hi::Int, ::Bool)
+    x, z = b.x, b.z
+    E = eltype(x)
+    if j != k
+        @inbounds @simd for q in lo:hi; x[q, j] = x[q, k]; end
+        @inbounds @simd for q in lo:hi; z[q, j] = z[q, k]; end
+    end
+    @inbounds @simd for q in lo:hi; x[q, k] = zero(E); end
+    @inbounds @simd for q in lo:hi; z[q, k] = zero(E); end
+    return b
+end
+
+# Qudit-major, generators `j` and `k` are strided rows: every site is a column
+# of its own. One pass over the sites does both rows. With `sparse`, an entry
+# is written only where it changes, so most sites of a sparse generator are
+# only read: once a block outgrows L1, each store goes to a cache line that
+# has to be fetched first. On dense rows, or on a block that fits L1, the
+# branch costs more than it saves and every entry is written. See
+# `_sparse_drop` in src/channels.jl for the choice.
+function _move_clear_gen!(b::_QMBlock, j::Int, k::Int, lo::Int, hi::Int, sparse::Bool)
+    x, z = b.x, b.z
+    E = eltype(x)
+    if j == k
+        @inbounds for q in lo:hi
+            x[k, q] = zero(E)
+            z[k, q] = zero(E)
+        end
+    elseif sparse
+        @inbounds for q in lo:hi
+            a = x[k, q]
+            c = z[k, q]
+            x[j, q] == a || (x[j, q] = a)
+            z[j, q] == c || (z[j, q] = c)
+            a == 0 || (x[k, q] = zero(E))
+            c == 0 || (z[k, q] = zero(E))
+        end
+    else
+        @inbounds for q in lo:hi
+            x[j, q] = x[k, q]
+            z[j, q] = z[k, q]
+            x[k, q] = zero(E)
+            z[k, q] = zero(E)
+        end
+    end
     return b
 end
 

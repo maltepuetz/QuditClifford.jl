@@ -1,6 +1,6 @@
 # Helpers for the tests of storage element types and packed storage, shared by
-# test/storage_types.jl, test/bits.jl and test/measurement_kernel.jl. Each of
-# them includes this file unless another has done so.
+# test/storage_types.jl, test/bits.jl, test/measurement_kernel.jl and
+# test/layout.jl. Each of them includes this file unless another has done so.
 using QuditClifford, Test, Random, LinearAlgebra
 
 const st_QC = QuditClifford
