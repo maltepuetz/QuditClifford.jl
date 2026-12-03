@@ -343,7 +343,7 @@ _qm_phase_exponent!(tab::AbstractTableau, L::QuditMajor, ::BitBlock, ::Int, ::In
             end
             xz += _qm_rem(u, d)
         end
-        S = s % UInt32(d)
+        S = d == 2 ? s & one(UInt32) : s % UInt32(d)
         j0 = j1
     end
     return cr, xz
