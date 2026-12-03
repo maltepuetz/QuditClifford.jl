@@ -528,9 +528,11 @@ function _qm_bit_absorb_plain!(tab::_BitStab, b::_QMBits, pivot::Int, m::Int, di
 end
 
 # Add the pivot into every other anticommuting generator. Measurement also
-# clears the old pivot before installing the operand. Only the destabilizer
-# hook needs a copy of the old pivot and the returned number of occupied sites.
-# The direct sparse update leaves the pivot scratch untouched and returns zero.
+# clears the old pivot before installing the operand. Returns the number of
+# sites the old pivot occupies, which the destabilizer hook and the store mode
+# of `dephase!`'s drop (`_sparse_drop`) use; only the hook needs the copy of
+# the old pivot. The direct sparse update leaves the pivot scratch untouched
+# and returns zero, so its drop writes only the changes.
 function _qm_bit_absorb!(tab::_BitTableau, b::_QMBits, pivot::Int, m::Int, div::Int,
                          clear::Bool = false)
     wp, bp = _word_index(pivot), (UInt64(1) << _bit_offset(pivot))

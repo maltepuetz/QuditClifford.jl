@@ -77,12 +77,13 @@ dependency bump — carries the `skip-changelog` label instead.
   few others anticommute, such as on a GHZ state, gains 1.1 to 1.8 times
   but stays 5 to 32 times slower than generator-major storage at
   1,024 and 4,096 sites.
-- Random outcomes of `measure!` on qudit-major `UInt8` tableaux update the
-  anticommuting generators in one pass per site. At `d = 31`, random Z, X
-  and ZZ measurements on 512 and 2,048 qudits are 1.1 to 1.8 times as
-  fast, and the monitored circuit at measurement rate 0.15 1.2 to 2.1
-  times. At `d = 3` the gain is up to 1.2 times at 2,048 qudits, and
-  qubit tableaux are unchanged (Julia 1.13.4, Intel Core i7-13700).
+- Random outcomes of `measure!` on unpacked qudit-major tableaux update the
+  anticommuting generators in one pass per site. With `eltype = UInt8` at
+  `d = 31`, random Z, X and ZZ measurements on 512 and 2,048 qudits are 1.1
+  to 1.8 times as fast, and the monitored circuit at measurement rate 0.15
+  1.2 to 2.1 times. At `d = 3` the gain is up to 1.2 times at 2,048 qudits,
+  and at `d = 2` the times are unchanged; packed `Bits` storage has its own
+  kernel (Julia 1.13.4, Intel Core i7-13700).
 
 ### Changed
 

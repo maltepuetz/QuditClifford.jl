@@ -838,6 +838,10 @@ ly_same_tab(a, b) = a.m == b.m && a.phase == b.phase && a.xdotz_cache == b.xdotz
 ly_bounds_ok(t) = all(t.support_lo[i] <= lo && hi <= t.support_hi[i]
                       for (i, (lo, hi)) in enumerate(stabilizer_endpoints(t)) if lo <= hi)
 
+# The same stored support bounds, in every slot including the inactive ones.
+ly_same_bounds(a, b) = a.support_lo == b.support_lo && a.support_hi == b.support_hi &&
+    a.only_bounded_col == b.only_bounded_col
+
 ly_dephase_qm_allocs(t, op, div) = @allocated ly_QC._dephase_qm!(t, ly_QC.QuditMajor(), op, div)
 
 @testset "qudit-major dephase! sparse and dense updates against the generic function" begin
@@ -871,6 +875,7 @@ ly_dephase_qm_allocs(t, op, div) = @allocated ly_QC._dephase_qm!(t, ly_QC.QuditM
                 ly_QC._dephase_generic!(g, G, op)
             end
             ok &= ly_same_tab(a, r) && ly_same_tab(b, r) && ly_same_full(g, a) &&
+                  ly_same_bounds(a, r) && ly_same_bounds(b, r) && ly_same_bounds(g, a) &&
                   ly_bounds_ok(a) && ly_bounds_ok(b) && st_capacity_zero(a) && st_capacity_zero(b)
             ok || (@error "qudit-major dephase! differs" TT d E storephase kind i; break)
         end
@@ -884,11 +889,11 @@ ly_dephase_qm_allocs(t, op, div) = @allocated ly_QC._dephase_qm!(t, ly_QC.QuditM
 end
 
 @testset "packed qudit-major dephase! and traceout! in both drop store modes" begin
-    # At n = 340 a packed block takes more than 8 KiB, so a drop writes only
-    # the entries that change when the pivot is sparse (monitored states) and
-    # every entry when it is dense (random states); the n = 40 cases above
-    # use both modes only with `Int` storage. Compared against generator-major
-    # `UInt8` storage after every call.
+    # At n = 340 a packed block takes more than 8 KiB, so the drop's store
+    # mode depends on the pivot and the receivers (`_sparse_drop`, tested
+    # directly below); the n = 40 cases above reach the sparse mode only
+    # with `Int` storage. Compared against generator-major `UInt8` storage
+    # after every call.
     n = 340
     for TT in (StabilizerTableau, DestabilizerTableau), storephase in (true, false),
         kind in (:monitored, :random)
@@ -908,11 +913,36 @@ end
                 traceout!(g, s)
                 traceout!(q, s)
             end
-            ok &= ly_same_full(g, q) && ly_bounds_ok(q) && st_padding_zero(q)
+            ok &= ly_same_full(g, q) && ly_same_bounds(g, q) && ly_bounds_ok(q) && st_padding_zero(q)
             ok || (@error "packed qudit-major dephase! differs" TT storephase kind i; break)
         end
         @test ok
     end
+end
+
+@testset "drop store mode and packed receiver count" begin
+    # Every entry is written on blocks of at most 8 KiB, and on larger ones
+    # when the pivot covers more than half of the sites while more than
+    # m ÷ 32 generators anticommuted; otherwise only the changes.
+    small = StabilizerTableau(3, 90; eltype = UInt8, layout = :qudit)   # 8100 bytes
+    big = StabilizerTableau(3, 91; eltype = UInt8, layout = :qudit)     # 8281 bytes
+    bits = DestabilizerTableau(2, 340; layout = :qudit)
+    @test ly_QC._drop_block_bytes(small) <= ly_QC._DENSE_DROP_BLOCK_BYTES < ly_QC._drop_block_bytes(big)
+    @test !ly_QC._sparse_drop(small, 0, 0)
+    for t in (big, bits)
+        n, kmax = t.n, t.m ÷ ly_QC._QM_SPARSE_UPDATE_DIV
+        @test ly_QC._sparse_drop(t, n ÷ 2, t.m)
+        @test ly_QC._sparse_drop(t, n, kmax)
+        @test !ly_QC._sparse_drop(t, n ÷ 2 + 1, kmax + 1)
+    end
+    # The receivers counted over the mask words of `m` generators: bits in
+    # the first and second word, none past them.
+    ws = zeros(UInt64, 3, 2)
+    ws[1, 1] = UInt64(0b1011)
+    ws[2, 1] = UInt64(1) << 63
+    @test ly_QC._qm_bit_mask_count(ws, 128) == 4
+    @test ly_QC._qm_bit_mask_count(ws, 64) == 3
+    @test ly_QC._qm_bit_mask_count(ws, 0) == 0
 end
 
 @testset "_move_clear_gen! on the support sites" begin

@@ -34,7 +34,10 @@ end
 # 64-1024, d = 2 and 3, both tableau types, UInt8 and Bits): writing only the
 # changes was 1.3-1.8x faster on sparse rows from n = 128 (UInt8) and n = 512
 # (Bits), and writing every entry 1.1-1.5x faster on scrambled states at
-# every size and on blocks of at most 8 KiB.
+# every size and on blocks of at most 8 KiB. The packed `dephase!` of a
+# phase-free `StabilizerTableau` whose receivers fill at most a quarter of the
+# mask words does not count the pivot's sites (`_qm_bit_absorb!`) and writes
+# only the changes; such a mask is not that of a scrambled state.
 const _DENSE_DROP_BLOCK_BYTES = 8192
 @inline _drop_block_bytes(tab::_BitTableau) = tab.n * _nwords(tab.n) * sizeof(UInt64)
 @inline _drop_block_bytes(tab::AbstractTableau) = tab.n * tab.n * sizeof(_entry_eltype(tab))

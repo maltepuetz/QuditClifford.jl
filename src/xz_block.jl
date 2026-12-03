@@ -292,7 +292,9 @@ function _swap_gens!(b::_QMBlock, i::Int, j::Int)
     return b
 end
 
-# Copy generator `k` into generator `j` (`j ≠ k`: distinct generators).
+# Copy generator `k` into generator `j` (`j ≠ k`: distinct generators). The
+# package drops generators with `_move_clear_gen!`; this leaf stays in the
+# block contract, and the tests use it as that leaf's reference.
 function _move_gen!(b::XZBlock, j::Int, k::Int)
     j == k && return b
     copyto!(_xgen(b, j), _xgen(b, k))
