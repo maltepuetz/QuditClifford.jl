@@ -113,8 +113,17 @@ _stab_blocks(::Type{E}, n::Int) where {E} = (_padded_block(E, n, 0), _padded_blo
 _destab_blocks(::Type{E}, n::Int) where {E} = (_padded_block(E, n, 1024), _padded_block(E, n, 3072))
 
 # Copy the entries of block `src` into block `dst` of the same size, one
-# contiguous column at a time.
+# contiguous column at a time. Blocks whose parents have no padding rows are
+# one contiguous range each and are copied in one call: a packed block of up
+# to 64 qudits has 64 columns of one word, and copying those one by one made
+# `copy!` of a packed tableau at n = 16 4x slower than of a `UInt8` one.
 function _copy_block!(dst::_BlockMatrix{T}, src::_BlockMatrix{T}) where {T}
+    nr = size(src, 1)
+    if size(parent(dst), 1) == nr && size(parent(src), 1) == nr && size(dst) == size(src)
+        copyto!(parent(dst), (first(parentindices(dst)[2]) - 1) * nr + 1,
+                parent(src), (first(parentindices(src)[2]) - 1) * nr + 1, length(src))
+        return dst
+    end
     @inbounds for j in axes(src, 2)
         copyto!(view(dst, :, j), view(src, :, j))
     end
@@ -161,6 +170,10 @@ end
 
 const _GMBlock = XZBlock{GeneratorMajor}
 const _QMBlock = XZBlock{QuditMajor}
+
+# A qudit-major block of contiguous `UInt8` columns, which the copies out of it
+# transpose in SIMD registers (src/byte_transpose.jl).
+const _QMBytes = XZBlock{QuditMajor, <:Union{Matrix{UInt8}, _BlockMatrix{UInt8}}}
 
 # A generator-major copy of `b` in fresh plain matrices, for code that works on
 # a private generator-major scratch whatever the layout of its source.

@@ -381,6 +381,25 @@ function _copy_sites_interleaved!(ws::AbstractMatrix{T}, b::_QMBlock,
     return ws
 end
 
+# A qudit-major `UInt8` block into a `UInt8` workspace by SIMD byte
+# transposes (src/byte_transpose.jl): odd rows from the X columns, even rows
+# from the Z columns. Measured on an i7-13700 (d = 3, n = 1023-4096), this
+# took 0.35-0.46x the time of the tiled method above.
+function _copy_sites_interleaved!(ws::Matrix{UInt8}, b::_QMBytes,
+                                  m::Int, sites::AbstractVector)
+    n = _nq(b)
+    X, Z = b.x, b.z
+    sx, sz = stride(X, 2), stride(Z, 2)
+    GC.@preserve X Z begin
+        px, pz = pointer(X), pointer(Z)
+        dz = reinterpret(Int, UInt(pz) - UInt(px))
+        src = i -> @inbounds(isodd(i) ? (Int(sites[(i + 1) >> 1]) - 1) * sx :
+                                        dz + (Int(sites[i >> 1]) - 1) * sz)
+        _transpose_bytes!(ws, 0, px, src, 2n, m)
+    end
+    return ws
+end
+
 # Bottom-up column elimination on the interleaved rows; `profile[l + 1]`
 # receives the number of pivots on the rows of site l. `ws` is the rank
 # workspace for d >= 3.

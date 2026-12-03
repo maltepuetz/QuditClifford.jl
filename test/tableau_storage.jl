@@ -41,6 +41,36 @@ ts_eye(n) = Int.((1:n) .== (1:n)')
     end
 end
 
+# The block type in the signature of the method `f` dispatches to.
+ts_own_block(f, types) = Base.unwrap_unionall(which(f, types).sig).parameters[2]
+
+# Random entries loaded into every storage come back unchanged. The sizes put
+# rows and generators on either side of the 64-bit words of packed storage and
+# of the tiles of the unpacked qudit-major transpose.
+@testset "stabilizer_matrix in every storage" begin
+    for d in (2, 3, 257), n in (1, 7, 8, 15, 16, 17, 63, 64, 65, 130, 300)
+        rng = Xoshiro(1000d + n)
+        S = rand(rng, 0:(d - 1), 2n + 1, n)
+        S[2n + 1, :] .= rand(rng, 0:(ts_QC.phase_modulus(d) - 1), n)
+        D = rand(rng, 0:(d - 1), 2n, n)
+        E = d == 257 ? (UInt16, Int) : d == 2 ? (UInt8, Int, Bits) : (UInt8, Int)
+        for eltype in E, layout in (:generator, :qudit), TT in (StabilizerTableau, DestabilizerTableau)
+            tab = TT(d, n; eltype, layout)
+            ts_QC._load_stabilizer_matrix!(tab, S)
+            @test stabilizer_matrix(tab) == S
+            @test stabilizer_matrix(tab; layout = :qudit) == permutedims(S)
+            if TT === DestabilizerTableau
+                ts_QC._load_destabilizer_matrix!(tab, D)
+                @test destabilizer_matrix(tab) == D
+            end
+        end
+    end
+    # The packed blocks have methods of their own.
+    for B in (ts_QC._GMBits, ts_QC._QMBits)
+        @test ts_own_block(ts_QC._stacked_int_matrix, (B, Int)) == B
+    end
+end
+
 @testset "accessor layer" begin
     for d in (2, 3, 5), n in (1, 4, 7)
         rng = MersenneTwister(1000d + n)
@@ -321,6 +351,28 @@ end
     end
 end
 
+# `_copy_block!` copies a block with no padding rows in one call; the column
+# offsets of both views must carry over, and nothing outside the destination
+# view may change. Padded parents take the copy column by column.
+@testset "block copy keeps column offsets" begin
+    for (T, nr) in ((UInt8, 5), (UInt64, 1), (Int, 3), (UInt8, ts_QC._padded_rows(130, 1) - 1))
+        P = rand(Xoshiro(nr), T, nr, 9)
+        Q = fill(T(7), nr, 8)
+        Q0 = copy(Q)
+        src = view(P, Base.OneTo(nr), 3:5)
+        dst = view(Q, Base.OneTo(nr), 2:4)
+        @test ts_QC._copy_block!(dst, src) === dst
+        @test Q[:, 2:4] == P[:, 3:5]
+        @test Q[:, [1; 5:8]] == Q0[:, [1; 5:8]]
+        # Fewer rows than the parent: the column-by-column copy.
+        Q .= Q0
+        r = max(1, nr - 1)
+        ts_QC._copy_block!(view(Q, Base.OneTo(r), 4:6), view(P, Base.OneTo(r), 1:3))
+        @test Q[1:r, 4:6] == P[1:r, 1:3]
+        @test Q[(r + 1):nr, :] == Q0[(r + 1):nr, :] && Q[:, [1:3; 7:8]] == Q0[:, [1:3; 7:8]]
+    end
+end
+
 @testset "copy shares no storage" begin
     for (label, TT) in ts_TYPES, d in (2, 3), sp in (true, false)
         n = 4
@@ -454,15 +506,15 @@ const ts_BITBLOCK_OK = ("bit_block.jl", "tableau_storage.jl")
 # Every other file has none.
 const ts_RAW = r"(?<!\bop)(?<!\bg)\.[xz]\b|get(field|property)\(\s*[^,()]+,\s*:[xz]\b"
 const ts_RAW_OK = Dict(
-    "bit_block.jl" => 74,
-    "rank_workspaces.jl" => 10,
+    "bit_block.jl" => 78,
+    "rank_workspaces.jl" => 12,
     "span_decomposition.jl" => 8,
     "rank_copies_bits.jl" => 8,
     "apply_bits.jl" => 6,
     "measure_bits.jl" => 26,
     "span_decomposition_bits.jl" => 12,
     "canonicalize_bits.jl" => 6,
-    "entanglement_entropy.jl" => 6,
+    "entanglement_entropy.jl" => 8,
     "check_purity.jl" => 4,
     "apply_qudit_major.jl" => 2,
     "measure_qudit_major.jl" => 4,

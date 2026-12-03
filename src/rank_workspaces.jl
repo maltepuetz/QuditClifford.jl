@@ -120,6 +120,30 @@ function _copy_sites!(
     return offset + 2N
 end
 
+# A qudit-major `UInt8` block into a `UInt8` workspace: the same rows by SIMD
+# byte transposes (src/byte_transpose.jl), workspace row `offset + i` from the
+# X column of `sites[i]` for i <= N and from the Z column of `sites[i - N]`
+# after that. Measured on an i7-13700 (d = 3, half the sites, n = 1023-4096),
+# this took 0.22-0.30x the time of the tiled method above.
+function _copy_sites!(
+    ws::Matrix{UInt8},
+    b::_QMBytes,
+    m::Int,
+    sites::AbstractVector,
+    N::Int,
+    offset::Int,
+)
+    X, Z = b.x, b.z
+    sx, sz = stride(X, 2), stride(Z, 2)
+    GC.@preserve X Z begin
+        px, pz = pointer(X), pointer(Z)
+        dz = reinterpret(Int, UInt(pz) - UInt(px))
+        src = i -> @inbounds(i <= N ? (Int(sites[i]) - 1) * sx : dz + (Int(sites[i - N]) - 1) * sz)
+        _transpose_bytes!(ws, offset, px, src, 2N, m)
+    end
+    return offset + 2N
+end
+
 # On a bit-packed workspace, `offset` counts bits and is a multiple of 64. The
 # block takes rows offset+1:offset+2N as bits, packed as below, and the return
 # value is rounded up to the next multiple of 64, so that the next block

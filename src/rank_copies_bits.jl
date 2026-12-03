@@ -7,7 +7,9 @@
 # A 64 × 64 bit tile that has to be transposed is gathered into 64 entries of
 # one workspace row, transposed there by `_t64!`, and left in place, so no
 # scratch is needed. A tile that does not fill its 64 workspace entries is
-# built bit by bit instead, so nothing outside the written region is touched.
+# built bit by bit instead, so nothing outside the written region is touched;
+# only the qudit-major `_pack_sites_gf2!` transposes most such tiles as a
+# tuple (`_t64`), because at n <= 63 every tile it has is one of them.
 
 # The low 32 bits of `v` moved to the even bit positions.
 @inline function _spread32(v::UInt64)
@@ -117,7 +119,12 @@ end
 # Qudit-major. The 64 generators of word `G` of site `q` are one word of
 # column `q`. For the 32 sites of a workspace word `w`, the X and Z words of
 # site `t` form rows `2t-2` and `2t-1` of a 64 × 64 bit tile; its transpose is
-# the 64 workspace words of those generators.
+# the 64 workspace words of those generators. A tile with fewer generators is
+# transposed as a tuple, or, below `_SMALL_PACK_ENTRIES` generator-site pairs,
+# built bit by bit: the transpose costs about 100 ns, the bits about 1.1 ns a
+# pair (i7-13700).
+const _SMALL_PACK_ENTRIES = 64
+
 function _pack_sites_gf2!(
     W::AbstractMatrix{UInt64},
     b::_QMBits,
@@ -145,6 +152,16 @@ function _pack_sites_gf2!(
                     W[w, j0 + r] = zero(UInt64)
                 end
                 _t64!(view(W, w, (j0 + 1):(j0 + _WORD_BITS)), 0)
+            elseif ng * cnt >= _SMALL_PACK_ENTRIES
+                T = _t64(ntuple(Val(_WORD_BITS)) do r
+                    t = (r + 1) >> 1
+                    t <= cnt || return zero(UInt64)
+                    q = @inbounds Int(sites[k0 + t])
+                    return @inbounds isodd(r) ? X[G, q] : Z[G, q]
+                end)
+                for g in 1:ng
+                    W[w, j0 + g] = T[g]
+                end
             else
                 for g in 0:(ng - 1)
                     acc = zero(UInt64)

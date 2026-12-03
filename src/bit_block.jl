@@ -717,6 +717,32 @@ function _t64_body()
     return Expr(:block, ex...)
 end
 
+# The same exchanges on the 64 words of a tuple, returned as a tuple: the
+# transpose of a tile that has no room of its own in a workspace, kept in
+# registers and on the stack.
+function _t64_tuple_body()
+    w(k) = Symbol(:w, k)
+    ex = Expr[:($(w(k)) = a[$k]) for k in 1:_WORD_BITS]
+    j = _WORD_BITS >> 1
+    for m in _T64_MASKS
+        for i in 0:(_WORD_BITS - 1)
+            i & j == 0 || continue
+            push!(ex, quote
+                t = (($(w(i + 1)) >> $j) ⊻ $(w(i + j + 1))) & $m
+                $(w(i + 1)) ⊻= t << $j
+                $(w(i + j + 1)) ⊻= t
+            end)
+        end
+        j >>= 1
+    end
+    push!(ex, Expr(:tuple, (w(k) for k in 1:_WORD_BITS)...))
+    return Expr(:block, ex...)
+end
+
+@eval function _t64(a::NTuple{64, UInt64})
+    $(_t64_tuple_body())
+end
+
 # Transpose, in place, the 64 × 64 bit matrix held in `a[o+1:o+64]` (word `i`
 # is row `i-1`, bits least significant first): bit `b` of word `i` swaps with
 # bit `i` of word `b`. It is not marked `@inline`: inlined into the strip loop
@@ -781,14 +807,62 @@ function _generator_major_copy(b::BitBlock)
     return XZBlock{GeneratorMajor}(x, z)
 end
 
+# The `cnt` low bits of `w` as the entries `S[r + 1:r + cnt, j]`.
+@inline function _expand_bits!(S::Matrix{Int}, r::Int, j::Int, w::UInt64, cnt::Int)
+    @inbounds @simd for t in 1:cnt
+        S[r + t, j] = ((w >> (t - 1)) & UInt64(1)) % Int
+    end
+    return S
+end
+
 # The blocks of `b` stacked generator-major as a fresh `Int` matrix, X rows
 # first, with `extra` further rows left for the caller to fill.
-function _stacked_int_matrix(b::BitBlock, extra::Int)
+#
+# Generator-major, word `w` of column `j` holds the entries of qudits
+# 64(w - 1) + 1 onwards, and is expanded in place.
+function _stacked_int_matrix(b::_GMBits, extra::Int)
     n = b.n
     S = Matrix{Int}(undef, 2n + extra, n)
-    @inbounds for j in 1:n, q in 1:n
-        S[q, j] = _xget(b, q, j)
-        S[n + q, j] = _zget(b, q, j)
+    X, Z = b.x, b.z
+    @inbounds for j in 1:n, w in 1:_nwords(n)
+        q0 = _WORD_BITS * (w - 1)
+        cnt = min(_WORD_BITS, n - q0)
+        _expand_bits!(S, q0, j, X[w, j], cnt)
+        _expand_bits!(S, n + q0, j, Z[w, j], cnt)
+    end
+    return S
+end
+
+# Qudit-major, word `G` of column `q` holds generators 64(G - 1) + 1 onwards.
+# A tile of one word of generators by 64 qudits is transposed as a tuple by
+# `_t64`, after which word `g` holds generator 64(G - 1) + g of those qudits;
+# a tile of fewer than `_SMALL_TILE_ENTRIES` entries is read bit by bit, which
+# took 0.5-0.7x the time of the transpose up to n = 24 (i7-13700).
+const _SMALL_TILE_ENTRIES = 1024
+
+function _stacked_int_matrix(b::_QMBits, extra::Int)
+    n = b.n
+    S = Matrix{Int}(undef, 2n + extra, n)
+    X, Z = b.x, b.z
+    nw = _nwords(n)
+    @inbounds for G in 1:nw, Q in 1:nw, (A, r) in ((X, 0), (Z, n))
+        j0 = _WORD_BITS * (G - 1)
+        q0 = _WORD_BITS * (Q - 1)
+        ng = min(_WORD_BITS, n - j0)
+        nq = min(_WORD_BITS, n - q0)
+        if ng * nq < _SMALL_TILE_ENTRIES
+            for g in 1:ng, t in 1:nq
+                S[r + q0 + t, j0 + g] = ((A[G, q0 + t] >> (g - 1)) & UInt64(1)) % Int
+            end
+        else
+            T = _t64(ntuple(Val(_WORD_BITS)) do t
+                @inline
+                t <= nq ? (@inbounds A[G, q0 + t]) : zero(UInt64)
+            end)
+            for g in 1:ng
+                _expand_bits!(S, r + q0, j0 + g, T[g], nq)
+            end
+        end
     end
     return S
 end
