@@ -304,13 +304,19 @@ end
 # `lo:hi` only: the caller guarantees that both vanish outside them. `j == k`
 # only zeroes it. `sparse` selects the qudit-major store mode (below); the
 # generator-major methods ignore it.
+#
+# Generator-major, both are contiguous columns. Plain loops: `copyto!` and
+# `fill!` on views cost about 25 ns more per call at n = 64 (i7-13700), which
+# showed in `dephase!` on small tableaux.
 function _move_clear_gen!(b::_GMBlock, j::Int, k::Int, lo::Int, hi::Int, ::Bool)
-    lo > hi && return b
-    rows = lo:hi
-    for A in (b.x, b.z)
-        j == k || copyto!(view(A, rows, j), view(A, rows, k))
-        fill!(view(A, rows, k), zero(eltype(A)))
+    x, z = b.x, b.z
+    E = eltype(x)
+    if j != k
+        @inbounds @simd for q in lo:hi; x[q, j] = x[q, k]; end
+        @inbounds @simd for q in lo:hi; z[q, j] = z[q, k]; end
     end
+    @inbounds @simd for q in lo:hi; x[q, k] = zero(E); end
+    @inbounds @simd for q in lo:hi; z[q, k] = zero(E); end
     return b
 end
 
