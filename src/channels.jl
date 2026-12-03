@@ -13,23 +13,21 @@
 # or, after `dephase!`'s sweep, differ from the old ones only by multiples of the
 # removed generator, which is orthogonal to all of them.
 @inline function _on_generator_dropped!(tab::DestabilizerTableau, L::TableauLayout, j::Int, last::Int)
-    dest = _destab(tab, L)
-    if j != last
-        _move_gen!(dest, j, last)
-        tab.xdotz_cache[j] = tab.xdotz_cache[last]
-    end
-    _zero_gen!(dest, last)
+    # Duals carry no support bounds.
+    _move_clear_gen!(_destab(tab, L), j, last, 1, tab.n)
+    tab.xdotz_cache[j] = tab.xdotz_cache[last]
     tab.xdotz_cache[last] = 0
     return nothing
 end
 
 # Remove active generator `j`: the last active column takes its place, the last
-# column is zeroed and `m` shrinks by one.
+# column is zeroed and `m` shrinks by one. Both generators vanish outside the
+# union of their support bounds, so only those sites are visited.
 function _drop_generator!(tab::AbstractTableau, L::TableauLayout, j::Int)
-    stab = _stab(tab, L)
     last = tab.m
-    _move_gen!(stab, j, last)
-    _zero_gen!(stab, last)
+    lo = min(tab.support_lo[j], tab.support_lo[last])
+    hi = max(tab.support_hi[j], tab.support_hi[last])
+    _move_clear_gen!(_stab(tab, L), j, last, lo, hi)
     if tab.storephase
         phase = _phase(tab)
         phase[j] = phase[last]

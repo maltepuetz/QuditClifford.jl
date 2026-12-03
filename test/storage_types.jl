@@ -210,6 +210,7 @@ end
             (b, v) -> st_QC._load_gen!(b, 2, v),
             (b, v) -> st_QC._swap_gens!(b, 1, 4),
             (b, v) -> st_QC._move_gen!(b, 1, 6),
+            (b, v) -> st_QC._move_clear_gen!(b, 1, 6, 1, n),
             (b, v) -> st_QC._zero_gen!(b, 5),
         )
         for op in ops

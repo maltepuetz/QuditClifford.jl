@@ -6,6 +6,8 @@ include(joinpath(@__DIR__, "env_switch.jl"))
 # The `ly_` helpers shared with the gate-kernel files live in
 # test/layout_helpers.jl.
 isdefined(Main, :ly_check_gate_stream) || include(joinpath(@__DIR__, "layout_helpers.jl"))
+# `st_capacity_zero` and `st_padding_zero` live in test/storage_helpers.jl.
+isdefined(Main, :st_padding_zero) || include(joinpath(@__DIR__, "storage_helpers.jl"))
 
 # The raw X and Z blocks of a tableau, destabilizers included.
 ly_blocks(tab::StabilizerTableau) = (tab.stab_x, tab.stab_z)
@@ -825,5 +827,36 @@ end
         @test ly_allocs(ly_canonicalize_allocs, g) == 0
         @test ly_allocs(ly_dephase_allocs, g, SinglePauli(5, 1, 0)) == 0
         @test ly_allocs(ly_traceout_allocs, g, [3, 9]) == 0
+    end
+end
+
+@testset "_move_clear_gen! on the support sites" begin
+    # Generators `j` and `k` vanish outside `lo:hi`; moving `k` into `j` and
+    # clearing `k` on those sites only equals the whole-generator move and
+    # clear. Packed pairs share a word (1, 2), sit in neighbouring words (64,
+    # 65) or far apart; the site ranges cross word boundaries, are empty or
+    # cover every site.
+    for TT in (StabilizerTableau, DestabilizerTableau), layout in (:generator, :qudit),
+        E in (UInt8, UInt16, Int, Bits), n in (5, 70, 130)
+        d = E === Bits ? 2 : 3
+        t0 = TT(d, n; eltype = E, layout)
+        random_state!(Xoshiro(n), t0)
+        L = ly_QC._layout_marker(t0)
+        for (j, k) in ((1, 2), (2, 1), (64, 65), (65, 64), (3, n), (n, 3), (4, 4)),
+            (lo, hi) in ((1, n), (2, n - 1), (63, 66), (n, n), (3, 2))
+            (j <= n && k <= n && hi <= n) || continue
+            got, want = copy(t0), copy(t0)
+            for t in (got, want), s in 1:n, c in (j, k)
+                lo <= s <= hi && continue
+                ly_QC._xset!(ly_QC._stab(t, L), 0, s, c)
+                ly_QC._zset!(ly_QC._stab(t, L), 0, s, c)
+            end
+            ly_QC._move_clear_gen!(ly_QC._stab(got, L), j, k, lo, hi)
+            sw = ly_QC._stab(want, L)
+            j == k || ly_QC._move_gen!(sw, j, k)
+            ly_QC._zero_gen!(sw, k)
+            @test stabilizer_matrix(got) == stabilizer_matrix(want)
+            @test st_padding_zero(got)
+        end
     end
 end

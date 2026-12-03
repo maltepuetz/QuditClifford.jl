@@ -454,7 +454,7 @@ const ts_BITBLOCK_OK = ("bit_block.jl", "tableau_storage.jl")
 # Every other file has none.
 const ts_RAW = r"(?<!\bop)(?<!\bg)\.[xz]\b|get(field|property)\(\s*[^,()]+,\s*:[xz]\b"
 const ts_RAW_OK = Dict(
-    "bit_block.jl" => 70,
+    "bit_block.jl" => 74,
     "rank_workspaces.jl" => 10,
     "span_decomposition.jl" => 8,
     "rank_copies_bits.jl" => 8,
