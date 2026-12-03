@@ -17,8 +17,8 @@ Compute the expectation value ⟨P⟩ for a Pauli operator `op` in exponent form
 # Notes
 Uses shared span decomposition helpers:
 1. `coeffs_from_generators!`
-2. `residual_from_coeffs!`
-3. `phase_exponent_from_coeffs!`
+2. `residual_from_coeffs!` (qudit-major: up to the first nonzero qudit)
+3. `phase_exponent_from_coeffs!` (or, see below, the phase from `op`)
 
 A pure tableau (`m == n`) with `storephase=false` skips them: there `op` is in the
 span exactly when it commutes with every generator. The generator basis and
@@ -30,7 +30,8 @@ qudits per word, with identical results. A pure qudit-major one uses the
 commutation test with phases too, and then computes only the phase.
 
 On unpacked qudit-major storage at odd `d`, the phase of an in-span `op` comes
-from `op` and the generators' cached `x·z` in `O(m)`, which relies on the
+from `op` and the generators' cached `x·z`, in `O(m + k)` for an `op` on `k`
+qudits (`O(m + n)` for a dense one) instead of up to `O(nm)`. It relies on the
 generators commuting. A tableau built with `check=false` from generators that
 do not commute can get a different phase than with `layout = :generator`.
 """

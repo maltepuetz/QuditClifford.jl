@@ -796,7 +796,8 @@ end
 
 # The branch of `measure!` for an `op` that commutes with every generator,
 # with `kop` the reduced phase exponent of `op`. A full solve leaves its residual
-# in res_workspace for the destabilizer append hook.
+# in res_workspace for the destabilizer append hook, which reads its first
+# nonzero qudit only (qudit-major, nothing after it is computed).
 function _measure_commuting!(rng::Random.AbstractRNG, tab::AbstractTableau, L::TableauLayout,
                              op::AbstractPauli, kop::Int, outcome::Union{Int,Nothing})
     d = tab.d

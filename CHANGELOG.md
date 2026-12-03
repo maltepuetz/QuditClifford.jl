@@ -33,16 +33,15 @@ dependency bump — carries the `skip-changelog` label instead.
   i7-13700, one core).
 - At odd `d`, `expect!`, `expect_int!` and a `measure!` with a deterministic
   outcome take the phase of an operator in the stabilizer group from the
-  operator itself, in time linear in the number of generators, on unpacked
-  qudit-major tableaux (a `StabilizerTableau` once canonical). With the
+  operator itself, in time linear in the number of generators and the
+  operator's support, on unpacked qudit-major tableaux (a
+  `StabilizerTableau` once canonical). With the
   coefficients of a dense operator now found one qudit at a time too,
   `expect_int!` of a dense operator in the group at 1,024 sites takes 0.26
   and 0.32 ms on a `DestabilizerTableau` at `d = 3` and `31`, down from 2.59
   and 3.67 ms (generator-major: 0.58 and 1.68 ms), and 0.11 ms on a
   canonical `StabilizerTableau`, down from 1.51 and 2.60 ms (same states,
-  16 operators each). The phase relies on the generators commuting, so a
-  tableau built with `check = false` from generators that do not commute
-  can give a different phase than with `layout = :generator`.
+  16 operators each).
 - Local `measure!` calls on a 4,096-qubit packed, qudit-major
   `StabilizerTableau` with phases off take 1.35 ms per 8,192-measurement step
   on a periodic qubit chain with X, ZZ, XZZ and ZZX measurements and a
@@ -77,13 +76,18 @@ dependency bump — carries the `skip-changelog` label instead.
   With the new defaults, two-qudit gates on 16 to 4,096 qudits take 0.003
   to 0.33 of the previous time at `d = 2` and 0.06 to 0.45 at `d = 3`, and
   brickwork circuits with measurements take 0.07 to 0.76 and 0.14 to 0.85.
-  Some operations are slower. At `d = 3`, `5` and `31`, `expect!` on a
-  `DestabilizerTableau` takes 1.4 to 5.2 times as long, and `dephase!`,
-  `traceout!` and `reset!` 1.1 to 3.8 times. At `d = 2` these three take
+  Some operations are slower. At `d = 3`, `5` and `31`, `dephase!`,
+  `traceout!` and `reset!` take 1.1 to 3.8 times as long. At `d = 2` they take
   1.1 to 5.9 times as long from 512 qubits, and `stabilizer_matrix` up to
   2.7 times (single runs per size, Julia 1.13.4, Intel Core i7-13700). See
   the storage sections of the
   manual for when to choose `layout = :generator`.
+- On a tableau built with `check = false` from generators that do not
+  commute, `expect!`, `expect_int!` and a deterministic `measure!` at odd
+  `d` can return a different phase with the default `layout = :qudit` than
+  with `layout = :generator`: the qudit-major phase relies on the
+  generators commuting. Tableaux that keep the generator contract give the
+  same results in both layouts.
 - **Breaking:** `canonicalize!(tab)` now returns the input tableau. Calls that
   use the previous `nothing` result need updating. To canonicalize a copy, use
   `canonicalize!(copy(tab))`.

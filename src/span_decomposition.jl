@@ -161,7 +161,9 @@ end
     in_span_and_coeffs!(tab, L, op)
 
 Fill coefficients in `tab.c_workspace`, residual in `tab.res_workspace`,
-and return whether `op` is in the span of active stabilizer generators.
+and return whether `op` is in the span of active stabilizer generators. On
+unpacked qudit-major storage the residual is there only up to its first
+nonzero qudit (src/span_qudit_major.jl).
 """
 @inline function in_span_and_coeffs!(tab::AbstractTableau, L::TableauLayout, op)
     coeffs_from_generators!(tab, L, op)
@@ -199,8 +201,9 @@ has a column kernel (src/span_qudit_major.jl).
 # `op` up to phase (its residual vanished, or a verified solve gave the
 # coefficients): the step `expect_int!` and the deterministic branch of
 # `measure!` take. Qudit-major unpacked storage at odd `d` computes it from
-# `op` in `O(m)`, by the commutation of the generators
-# (src/span_qudit_major.jl); everything else multiplies the generators out.
+# `op` in `O(m + k)` for an `op` on `k` qudits (`O(m + n)` dense), by the
+# commutation of the generators (src/span_qudit_major.jl); everything else
+# multiplies the generators out.
 @inline _phase_exponent_in_span!(tab::AbstractTableau, L::TableauLayout, op) =
     phase_exponent_from_coeffs!(tab, L)
 

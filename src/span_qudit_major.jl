@@ -36,11 +36,14 @@
 #
 # Every value is the generic one reduced mod `d`, so the results are those of
 # the generic steps bit for bit, with one exception, the in-span phase below.
-# When the coefficients (or pairings) are
-# dense, a column is read whole as a contiguous dot product; when at most
-# `m ÷ div` are nonzero, only their rows are read (`_QM_SPAN_DIV`,
-# `_QM_PHASE_DIV`). Sums run unreduced in `UInt32`/`UInt64` within the bounds
-# below; outside them (`d > 65536`, with `eltype = Int`) the generic steps run.
+# When the coefficients (or pairings) are dense, a column is read whole as a
+# contiguous dot product; when at most `m ÷ div` are nonzero, only their rows
+# are read (`_QM_SPAN_DIV`, `_QM_PHASE_DIV`). Sums run unreduced, in
+# `UInt32`/`UInt64` in the in-span test and the phase and in `Int` for the
+# dense coefficients, within the bounds below (`_qm_scan_chunk`,
+# `_qm_dot_fits`, `_qm_pairings_fit`); outside them (`d > 65536` with
+# `eltype = Int`, or the coefficients' `Int` bound on a 32-bit host) the
+# generic steps run.
 #
 # In-span phase on commuting generators (`_phase_exponent_in_span!`). Once
 # the product `∏_j g_j^{a_j}` is known to equal the operand up to phase, odd
@@ -53,8 +56,9 @@
 #     k = Σ_j a_j (k_j - x_j·z_j / 2) + x·z / 2   (mod d),
 #
 # where `x·z` is the operand's, the product's X and Z parts being the
-# operand's. That is `O(m)` with the cached `x_j·z_j` (`O(m + n)` for a dense
-# operand) instead of the `O(km)` to `O(nm)` cross term, and equal to the
+# operand's. That is `O(m + k)` for an operand on `k` qudits, with the cached
+# `x_j·z_j` (`O(m + n)` for a dense operand), instead of the `O(km)` to
+# `O(nm)` cross term, and equal to the
 # generic phase whenever the generators commute pairwise mod `d`, which every
 # tableau does that its constructors checked or its operations produced. A
 # tableau built with `check = false` whose generators do not commute gets a
@@ -66,11 +70,15 @@
 # no `1/2`, a `StabilizerTableau` that is not canonical has no valid cache,
 # and other operand types have no `x·z` here; they keep the column pass.
 #
-# Workspaces: `c_workspace` holds the coefficients on entry; `zacc_workspace`
-# the indices of the nonzero ones (then, in the hook, the new dual's sites);
-# `coeff_workspace` column 1 the coefficients (pairings in the hook) in `E`,
-# column 2 the weights `C(a_j, 2)`; `res_workspace` the residual, then the
-# prefix sums of the phase pass; `pivot_workspace` the new dual `v`.
+# Workspaces: `c_workspace` holds the coefficients on entry (the dense
+# coefficients sum into it; the hook overwrites it with the indices of its
+# nonzero pairings); `zacc_workspace` the indices of the nonzero coefficients
+# (then, in the hook, the new dual's sites); `coeff_workspace` column 1 the
+# coefficients (pairings in the hook) in `E`, column 2 the weights
+# `C(a_j, 2)` of the dense phase pass; `res_workspace` the residual, then
+# the prefix sums of the dense phase pass or the weights of the listed one;
+# `pivot_workspace` the new dual `v`; `support_workspace` the new
+# generator's sites in the hook.
 
 # Use the listed rows when at most `m ÷ _QM_SPAN_DIV` coefficients (pairings
 # in the hook) are nonzero, and in the phase pass when at most
