@@ -38,7 +38,7 @@ end
 
 Store the generators of `tab` qudit-major, in place, and return `tab`.
 
-Qudit-major storage keeps generator `j` in row `j` of the X and Z blocks, so
+Qudit-major storage, the default, keeps generator `j` in row `j` of the X and Z blocks, so
 the exponents of one qudit across all generators are contiguous in memory.
 The switch transposes the stabilizer blocks (and the destabilizer blocks of a
 [`DestabilizerTableau`](@ref)) inside their existing arrays and allocates
@@ -53,7 +53,7 @@ changed; see [`generator_major!`](@ref) for the way back and
 
 # Examples
 ```jldoctest
-julia> tab = StabilizerTableau(3, 4; state = :ghz);
+julia> tab = StabilizerTableau(3, 4; state = :ghz, layout = :generator);
 
 julia> S = stabilizer_matrix(tab);
 
@@ -76,7 +76,7 @@ end
 
 Store the generators of `tab` generator-major, in place, and return `tab`.
 
-Generator-major storage, the default, keeps generator `j` in column `j` of the
+Generator-major storage keeps generator `j` in column `j` of the
 X and Z blocks, so the exponents of one generator are contiguous in memory.
 Like [`qudit_major!`](@ref), the switch transposes the blocks inside their
 existing arrays, allocates nothing and changes nothing else. On a tableau that
@@ -84,7 +84,7 @@ is already generator-major it does nothing.
 
 # Examples
 ```jldoctest
-julia> tab = DestabilizerTableau(2, 3; state = :product, layout = :qudit);
+julia> tab = DestabilizerTableau(2, 3; state = :product);
 
 julia> tableau_layout(generator_major!(tab))
 :generator
@@ -103,18 +103,18 @@ end
 """
     tableau_layout(tab::AbstractTableau) -> Symbol
 
-The storage layout of `tab`: `:generator` (generator-major, the default) or
-`:qudit` (qudit-major).
+The storage layout of `tab`: `:generator` (generator-major) or `:qudit`
+(qudit-major, the default).
 
 See [`qudit_major!`](@ref) and [`generator_major!`](@ref).
 
 # Examples
 ```jldoctest
 julia> tableau_layout(StabilizerTableau(3, 2))
-:generator
-
-julia> tableau_layout(StabilizerTableau(3, 2; layout = :qudit))
 :qudit
+
+julia> tableau_layout(StabilizerTableau(3, 2; layout = :generator))
+:generator
 ```
 """
 tableau_layout(tab::AbstractTableau) = tab.layout isa QuditMajor ? :qudit : :generator

@@ -1,7 +1,7 @@
 """
-    StabilizerTableau(d::Int, n::Int; state::Symbol=:mixed, basis=:Z, storephase::Bool=true, inversemod::InverseMod=PrecomputedInvMod(d), eltype::Type, layout::Symbol=:generator)
+    StabilizerTableau(d::Int, n::Int; state::Symbol=:mixed, basis=:Z, storephase::Bool=true, inversemod::InverseMod=PrecomputedInvMod(d), eltype::Type, layout::Symbol=:qudit)
     StabilizerTableau(d::Int, n::Int, state::Symbol; kwargs...)
-    StabilizerTableau(d::Int, tableau::AbstractMatrix{<:Integer}; m::Union{Int,Nothing}=nothing, storephase::Union{Bool,Nothing}=nothing, inversemod::InverseMod=PrecomputedInvMod(d), check::Bool=true, eltype::Type, layout::Symbol=:generator)
+    StabilizerTableau(d::Int, tableau::AbstractMatrix{<:Integer}; m::Union{Int,Nothing}=nothing, storephase::Union{Bool,Nothing}=nothing, inversemod::InverseMod=PrecomputedInvMod(d), check::Bool=true, eltype::Type, layout::Symbol=:qudit)
 
 Construct a stabilizer tableau for an `n`-qudit *stabilizer density operator* (mixed-state stabilizer formalism).
 
@@ -32,13 +32,13 @@ Construct a stabilizer tableau for an `n`-qudit *stabilizer density operator* (m
   tableau pure; `is_pure(tab; verify=true)` is what sees through it.
 - `eltype::Type`: Element type of the stored X and Z exponents: `UInt8`
   for `d ≤ 251`, `UInt16` for `d ≤ 65521`, `Int` for every `d`, or
-  [`Bits`](@ref) for packed storage at `d = 2` only. The default is the
-  narrowest of these that holds `d`. Another type, or one too narrow for `d`,
+  [`Bits`](@ref) for packed storage at `d = 2` only. The default is `Bits`
+  at `d = 2` and otherwise the narrowest integer type that holds `d`. Another type, or one too narrow for `d`,
   throws an `ArgumentError`. The choice affects memory and speed only: every
   result, and every matrix the tableau returns, is the same `Int` value in
   each element type. Phases are stored as `Int`, or as two bit planes with
   `eltype = Bits`.
-- `layout::Symbol=:generator`: Storage layout of the X and Z blocks:
+- `layout::Symbol=:qudit`: Storage layout of the X and Z blocks:
   `:generator` (generator `j` in column `j`) or `:qudit` (generator `j` in row
   `j`); any other symbol throws an `ArgumentError`. It affects speed only and
   is independent of the orientation of a raw `tableau` matrix, which is
@@ -130,16 +130,16 @@ mutable struct StabilizerTableau{IM<:InverseMod, E<:_StorageEltype, W<:Union{E, 
 end
 
 # The layout a constructor uses when no `layout` keyword is given. Always
-# `:generator` for users; the test suite sets it to run every test file in
+# `:qudit` for users; the test suite sets it to run every test file in
 # either layout (`QC_TEST_LAYOUT`).
-const _DEFAULT_LAYOUT = Ref(:generator)
+const _DEFAULT_LAYOUT = Ref(:qudit)
 
 Base.@constprop :aggressive function StabilizerTableau(d::Int, n::Int;
     state::Symbol=:mixed,
     basis=:Z,
     storephase::Bool=true,
     inversemod::T=PrecomputedInvMod(d),
-    eltype::Type{E}=_default_eltype(d),
+    eltype::Type{E}=_DefaultEltype,
     layout::Symbol=_DEFAULT_LAYOUT[],
 ) where {T<:InverseMod, E}
     return _preset_tableau(StabilizerTableau, eltype, d, n, state, basis, storephase, inversemod, layout)
@@ -152,7 +152,7 @@ Base.@constprop :aggressive function StabilizerTableau(d::Int, tableau::Abstract
     storephase::Union{Bool,Nothing}=nothing,
     inversemod::T=PrecomputedInvMod(d),
     check::Bool=true,
-    eltype::Type{E}=_default_eltype(d),
+    eltype::Type{E}=_DefaultEltype,
     layout::Symbol=_DEFAULT_LAYOUT[],
 ) where {T<:InverseMod, E}
     return _matrix_tableau(StabilizerTableau, eltype, d, tableau, m, storephase, inversemod, check,

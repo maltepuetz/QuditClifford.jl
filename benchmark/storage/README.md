@@ -10,11 +10,11 @@ separate from the AirspeedVelocity regression suite in `benchmark/`.
 QuditClifford stores the X and Z blocks of a tableau in one of two layouts, and
 at `d = 2` in one of two element types:
 
-- **Layout.** `layout = :generator` (generator-major, the default: the entries of
-  one generator are contiguous) or `layout = :qudit` (qudit-major: the entries
-  of one qudit across all generators are contiguous).
-- **Element type at `d = 2`.** `UInt8` (the default, one byte per entry) or
-  `eltype = Bits` (packed, 64 entries per `UInt64` word).
+- **Layout.** `layout = :generator` (generator-major: the entries of
+  one generator are contiguous) or `layout = :qudit` (qudit-major, the default:
+  the entries of one qudit across all generators are contiguous).
+- **Element type at `d = 2`.** `eltype = UInt8` (one byte per entry) or
+  `Bits` (the default: packed, 64 entries per `UInt64` word).
 
 Which choice is faster depends on the operation, on `n` and `d`, and on the
 memory system of the machine. The runs decide:
@@ -88,7 +88,7 @@ environment variables (comma lists):
 |---|---|---|
 | `QC_BENCH_PROFILE` | `default` | `default` or `quick`; sets the default sizes and budget |
 | `QC_BENCH_LAYOUTS` | `generator,qudit` | layouts |
-| `QC_BENCH_ELTYPES` | `default,Bits` | element types; `Bits` runs at `d = 2` only |
+| `QC_BENCH_ELTYPES` | `unpacked,Bits` | element types: the narrowest integer type for `d`, and `Bits`, which runs at `d = 2` only |
 | `QC_BENCH_DS` | `2,3,5,31` | qudit dimensions |
 | `QC_BENCH_NS` | `512,1024,2048,4096` (`quick`: `256,1024`) | numbers of qudits |
 | `QC_BENCH_TYPES` | `Stab,Destab` | `StabilizerTableau`, `DestabilizerTableau` |

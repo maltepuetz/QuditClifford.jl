@@ -24,164 +24,183 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # The shipped defaults are qudit-major storage and, at d = 2, packed
+          # bits; a job that sets `layout` or `eltype` switches that default.
           # Whole suite in one job where it is fast enough.
           - version: '1.10'
             os: ubuntu-latest
             arch: x64
+            layout: generator
+            eltype: uint8
           - version: '1'
             os: macOS-latest
             arch: aarch64
-          # Shipped defaults, split by test/runtests.jl's QC_TEST_SHARD. The
+            layout: generator
+            eltype: uint8
+          # Generator-major and `UInt8`, split by test/runtests.jl's
+          # QC_TEST_SHARD. The
           # coverage jobs run the kernel files in three parts, because
           # instrumentation makes them slow.
           - version: '1'
             os: ubuntu-latest
             arch: x64
             shard: kernel-1
+            layout: generator
+            eltype: uint8
             coverage: true
           - version: '1'
             os: ubuntu-latest
             arch: x64
             shard: kernel-2
+            layout: generator
+            eltype: uint8
             coverage: true
           - version: '1'
             os: ubuntu-latest
             arch: x64
             shard: kernel-3
+            layout: generator
+            eltype: uint8
             coverage: true
           - version: '1'
             os: ubuntu-latest
             arch: x64
             shard: functional
+            layout: generator
+            eltype: uint8
             coverage: true
           - version: '1'
             os: windows-latest
             arch: x64
             shard: kernel
+            layout: generator
+            eltype: uint8
           - version: '1'
             os: windows-latest
             arch: x64
             shard: functional
+            layout: generator
+            eltype: uint8
           - version: '1'
             os: ubuntu-latest
             arch: x86
             shard: kernel
+            layout: generator
+            eltype: uint8
           - version: '1'
             os: ubuntu-latest
             arch: x86
             shard: functional-1
+            layout: generator
+            eltype: uint8
           - version: '1'
             os: ubuntu-latest
             arch: x86
             shard: functional-2
+            layout: generator
+            eltype: uint8
           - version: '1'
             os: windows-latest
             arch: x86
             shard: kernel
+            layout: generator
+            eltype: uint8
           - version: '1'
             os: windows-latest
             arch: x86
             shard: functional-1
+            layout: generator
+            eltype: uint8
           - version: '1'
             os: windows-latest
             arch: x86
             shard: functional-2
+            layout: generator
+            eltype: uint8
           - version: 'pre'
             os: ubuntu-latest
             arch: x64
             shard: kernel
+            layout: generator
+            eltype: uint8
             experimental: true
           - version: 'pre'
             os: ubuntu-latest
             arch: x64
             shard: functional
+            layout: generator
+            eltype: uint8
             experimental: true
           # The other three configurations of the functional files.
           - version: '1'
             os: ubuntu-latest
             arch: x64
             shard: functional
-            layout: qudit
+            eltype: uint8
             coverage: true
           - version: '1'
             os: ubuntu-latest
             arch: x64
             shard: functional
-            eltype: bits
+            layout: generator
             coverage: true
-          # With both switched the functional files run in two halves: on a
+          # With the shipped defaults the functional files run in two halves: on a
           # slow runner they take over 40 minutes in one job.
           - version: '1'
             os: ubuntu-latest
             arch: x64
             shard: functional-1
-            layout: qudit
-            eltype: bits
             coverage: true
           - version: '1'
             os: ubuntu-latest
             arch: x64
             shard: functional-2
-            layout: qudit
-            eltype: bits
             coverage: true
-          # The kernel files with both defaults switched, in three parts.
+          # The kernel files with the shipped defaults, in three parts.
           - version: '1'
             os: ubuntu-latest
             arch: x64
             shard: kernel-1
-            layout: qudit
-            eltype: bits
             coverage: true
           - version: '1'
             os: ubuntu-latest
             arch: x64
             shard: kernel-2
-            layout: qudit
-            eltype: bits
             coverage: true
           - version: '1'
             os: ubuntu-latest
             arch: x64
             shard: kernel-3
-            layout: qudit
-            eltype: bits
             coverage: true
-          # Packed storage on 32-bit.
+          # Packed generator-major storage on 32-bit.
           - version: '1'
             os: ubuntu-latest
             arch: x86
             shard: functional-1
-            eltype: bits
+            layout: generator
           - version: '1'
             os: ubuntu-latest
             arch: x86
             shard: functional-2
-            eltype: bits
-          # The kernel files with both defaults switched on 32-bit: the
+            layout: generator
+          # The kernel files with the shipped defaults on 32-bit: the
           # qudit-major and packed kernels have width-dependent code (lane
           # types, dual accumulators, word transposes).
           - version: '1'
             os: ubuntu-latest
             arch: x86
             shard: kernel
-            layout: qudit
-            eltype: bits
-          # The whole suite with both defaults switched on the oldest
+          # The whole suite with the shipped defaults on the oldest
           # supported Julia, which splits fewer unions than later versions,
           # as the kernel and functional shards.
           - version: '1.10'
             os: ubuntu-latest
             arch: x64
             shard: kernel
-            layout: qudit
-            eltype: bits
           - version: '1.10'
             os: ubuntu-latest
             arch: x64
             shard: functional
-            layout: qudit
-            eltype: bits
           # The kernel files on Julia 1.12, whose inference differs from 1.10
           # and from the current release: the zero-allocation tests of
           # test/bits.jl cover stored operators and the packed kernels.
@@ -189,6 +208,8 @@ jobs:
             os: ubuntu-latest
             arch: x64
             shard: kernel
+            layout: generator
+            eltype: uint8
     steps:
       - uses: actions/checkout@v7
       - uses: julia-actions/setup-julia@v3
@@ -203,8 +224,8 @@ jobs:
           # upload a report pay for it.
           coverage: ${{ matrix.coverage == true }}
         env:
-          QC_TEST_LAYOUT: ${{ matrix.layout || 'generator' }}
-          QC_TEST_ELTYPE: ${{ matrix.eltype || 'uint8' }}
+          QC_TEST_LAYOUT: ${{ matrix.layout || 'qudit' }}
+          QC_TEST_ELTYPE: ${{ matrix.eltype || 'bits' }}
           QC_TEST_SHARD: ${{ matrix.shard || 'all' }}
       - uses: julia-actions/julia-processcoverage@v1
         if: matrix.coverage == true

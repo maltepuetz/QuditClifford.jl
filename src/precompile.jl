@@ -52,13 +52,12 @@ PrecompileTools.@setup_workload begin
     # edge; with `state` alone it does not.
     packed(TT, state, layout) = _preset_tableau(TT, Bits, 2, 4, state, :Z, true,
                                                 PrecomputedInvMod(2), layout)
-    # The raw-matrix constructors, also positional for the same reason. The
-    # storage type `_default_eltype(d)` is inferred as a `Union`, as in the
-    # constructors' own default, so the construction and validation are
-    # compiled for every type the default can return, `Int` included; only
-    # the `UInt8` path runs. Without it the first raw-matrix call compiled
+    # The raw-matrix constructors, also positional for the same reason. With
+    # `_DefaultEltype`, as in the constructors' own default, the construction
+    # and validation are compiled for every type the default can return,
+    # `Int` included; only the `Bits` and `UInt8` paths run. Without it the first raw-matrix call compiled
     # for 0.8-2.6 s (Julia 1.13), and with it loading is unchanged.
-    raw(TT, d, M) = _matrix_tableau(TT, _default_eltype(d), d, M, nothing, nothing,
+    raw(TT, d, M) = _matrix_tableau(TT, _DefaultEltype, d, M, nothing, nothing,
                                     PrecomputedInvMod(d), true, :generator)
     PrecompileTools.@compile_workload begin
         for TT in (StabilizerTableau, DestabilizerTableau), d in (2, 3)

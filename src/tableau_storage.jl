@@ -67,8 +67,8 @@ end
 
 # The element type constructors use at d = 2 when no `eltype` keyword is given.
 # A constant function, so the default constructor infers a concrete tableau
-# type; the test suite may redefine it to run every d = 2 test on `Bits`.
-_default_qubit_eltype() = UInt8
+# type; the test suite may redefine it to run every d = 2 test on `UInt8`.
+_default_qubit_eltype() = Bits
 
 # The default storage element type for dimension `d`: `_default_qubit_eltype()`
 # at d = 2, otherwise the narrowest admissible one.
@@ -77,6 +77,23 @@ function _default_eltype(d::Int)
     _eltype_admissible(UInt8, d) && return UInt8
     _eltype_admissible(UInt16, d) && return UInt16
     return Int
+end
+
+# The `eltype` keyword's default value: "the default storage type for `d`".
+# The constructors do not take `_default_eltype(d)` as the default, because
+# its four possible results are more than inference keeps apart, so the type
+# would reach `_preset_tableau` as a bare `DataType`. That call is then
+# resolved at run time, and verifying it made loading the package 1.9 s
+# slower (Julia 1.13). `_with_default_eltype` calls `f` once per branch
+# instead, each time with a type inference knows. `_preset_tableau` and
+# `_matrix_tableau` resolve the sentinel on their first line.
+struct _DefaultEltype end
+
+@inline function _with_default_eltype(f::F, d::Int) where {F}
+    d == 2 && return f(_default_qubit_eltype())
+    _eltype_admissible(UInt8, d) && return f(UInt8)
+    _eltype_admissible(UInt16, d) && return f(UInt16)
+    return f(Int)
 end
 
 function _check_eltype(E::Type, d::Int)
@@ -365,6 +382,9 @@ end
 function _preset_tableau(::Type{T}, ::Type{E}, d::Int, n::Int, state::Symbol, basis,
                          storephase::Bool, inversemod::InverseMod,
                          layout::Symbol) where {T<:AbstractTableau, E}
+    E === _DefaultEltype && return _with_default_eltype(d) do E2
+        _preset_tableau(T, E2, d, n, state, basis, storephase, inversemod, layout)
+    end
     n >= 0 || throw(ArgumentError("n must be nonnegative, got $n"))
     _check_eltype(E, d)
     _check_layout(layout)
@@ -385,6 +405,9 @@ function _matrix_tableau(::Type{T}, ::Type{E}, d::Int, tableau::AbstractMatrix{<
                          m::Union{Int,Nothing}, storephase::Union{Bool,Nothing},
                          inversemod::InverseMod, check::Bool,
                          layout::Symbol) where {T<:AbstractTableau, E}
+    E === _DefaultEltype && return _with_default_eltype(d) do E2
+        _matrix_tableau(T, E2, d, tableau, m, storephase, inversemod, check, layout)
+    end
     _check_eltype(E, d)
     _check_layout(layout)
     m !== nothing && m < 0 && throw(ArgumentError("m must satisfy 0 ≤ m ≤ n."))

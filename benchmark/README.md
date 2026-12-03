@@ -102,7 +102,7 @@ three `d` at `n = 8` in `smoke` and `n = 254` in `ci`.
 `d = 5` is in `ci` rather than only in `full` because it is the smallest prime
 whose dense leaves take a general multiplier in `src/modular.jl`: Shoup
 multiplication in `UInt8` lanes for the generator updates of the default
-`UInt8` storage, and the Barrett tier for the residual that `expect!` and a
+`UInt8` storage at odd `d`, and the Barrett tier for the residual that `expect!` and a
 deterministic `measure!` compute against an `Int` workspace. `d = 2` and
 `d = 3` take the multiply-free tiers exclusively, so without a `d = 5` row no
 pull-request benchmark exercises those tiers.
@@ -191,18 +191,18 @@ generators, where most measurements append a generator. `measure!/append-Z`
 and `measure!/append-ZZ` take that branch, and `layer` times one more layer.
 Sizes, skip rule and checks are those of `monitored`.
 
-The `storage` group times the kernels that only packed storage and the
-qudit-major layout reach, at the largest `n` of the profile, for both tableau
+The `storage` group times the same kernels in every storage, at the largest
+`n` of the profile, for both tableau
 types: `apply!/fourier` and `apply!/sum` on a `:ghz` state (100 evaluations
 per sample: a packed qudit-major gate takes 15–40 ns at `n = 256`; both gates
 have finite order, so the state cycles and needs no restore),
 `measure!/random-Z` (a `Z` at the first site from the middle of the chain where
 the outcome is random, on the state left by 64 layers of the monitored circuit
 at `p = 0.15`, run in that storage) and `canonicalize!` from `:ghz`. The
-storage kinds (`STORAGE_KINDS` in `workloads.jl`) are `Bits/generator-major`
-at `d = 2`, `UInt8/qudit-major` at `d = 2` and `d = 3`, and
+storage kinds (`STORAGE_KINDS` in `workloads.jl`) are `UInt8/generator-major`
+and `UInt8/qudit-major` at `d = 2` and `d = 3`, and `Bits/generator-major` and
 `Bits/qudit-major` at `d = 2`; every other group runs the shipped storage,
-generator-major `UInt8`. A baseline without `qudit_major!` or
+qudit-major with `Bits` at `d = 2` and `UInt8` at `d = 3` and `5`. A baseline without `qudit_major!` or
 `random_clifford!` skips the group, and one without `Bits` the packed kinds;
 `test_workloads.jl` checks the keys, the storage of each fixture, that every
 storage measures the same state on the random branch, and that no leaf

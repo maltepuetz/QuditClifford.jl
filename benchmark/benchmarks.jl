@@ -123,9 +123,9 @@ register_purifying_measure_group!(SUITE, TYPES, (2, 3, 31),
                                   PROFILE == "ci" ? (254,) : (254, 1022))
 
 # ----------------------------------------------------------------- storage
-# Gates, a random-outcome Z measurement and canonicalize! on packed storage
-# (d = 2) and in the qudit-major layout (d = 2 and 3, unpacked and packed), the
-# kernels the spine never reaches. The largest spine size only.
+# Gates, a random-outcome Z measurement and canonicalize! in every storage:
+# both layouts, unpacked at d = 2 and 3 and packed at d = 2. The spine runs
+# the shipped storage only. The largest spine size only.
 register_storage_group!(SUITE, TYPES, (last(CONFIG.ns),))
 
 # ------------------------------------------------------------------ probes
