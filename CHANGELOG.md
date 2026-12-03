@@ -8,6 +8,12 @@ dependency bump — carries the `skip-changelog` label instead.
 
 ## Unreleased
 
+### Performance
+
+- On a packed qudit-major `StabilizerTableau` with 2048 active generators,
+  `apply!` of a random six-qubit `CliffordOperator` is about 140× faster
+  (Intel Core i7-13700, Julia 1.13.4).
+
 ## 0.6.0 - 2026-12-03
 
 ### Breaking

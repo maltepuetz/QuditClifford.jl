@@ -790,6 +790,22 @@ end
 @noinline _apply_columns!(tab::AbstractTableau, prep::AbstractPreparedClifford,
                           L::TableauLayout) = _apply_columns_generic!(tab, prep, L)
 
+# On random qubit tableaux the word kernel wins from two generators in
+# either layout. At odd d the column setup takes longer to repay once the
+# generic matvec can accumulate contiguous matrix columns (i7-13700).
+@noinline function _apply_columns!(tab::AbstractTableau, prep::PreparedDenseClifford,
+                                  L::TableauLayout)
+    if prep.fast
+        if prep.d == 2
+            tab.m >= 2 && return _dense_qubit!(tab, prep, L)
+        elseif L isa QuditMajor
+            min_m = 2 * prep.k <= _DENSE_MATVEC_ROWWISE_MAX_S ? 4 : 64
+            tab.m >= min_m && return _dense_odd!(tab, prep, L)
+        end
+    end
+    return _apply_columns_generic!(tab, prep, L)
+end
+
 # A qudit-major tableau runs the tuple backing's `fast` tier through the
 # kernel of src/apply_qudit_major.jl, one SIMD loop over the generators in the
 # lane `_clifford_lane` chooses, derived once per gate; each branch names its

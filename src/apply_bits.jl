@@ -237,3 +237,100 @@ function _gate_support!(tab, b::_QMBits, targets)
     end
     return
 end
+
+# Runtime support. Each bit of an output word belongs to one generator.
+# Before input coordinate i is added, out[k+q] is the running Z prefix.
+# Its overlap with the X part of image i supplies the ordered-product phase.
+@inline function _dense_input_word(b, get, q, w, m)
+    lo = (w - 1) * _WORD_BITS
+    v = zero(UInt64)
+    @inbounds for j in 1:min(m - lo, _WORD_BITS)
+        v |= UInt64(get(b, q, lo + j)) << (j - 1)
+    end
+    return v
+end
+@inline _dense_input_word(b::_QMBits, ::typeof(_xget), q, w, m) = @inbounds b.x[w, q]
+@inline _dense_input_word(b::_QMBits, ::typeof(_zget), q, w, m) = @inbounds b.z[w, q]
+
+@inline function _dense_store_pair!(b, q, w, m, x, z)
+    lo = (w - 1) * _WORD_BITS
+    @inbounds for j in 1:min(m - lo, _WORD_BITS)
+        _xset!(b, Int((x >> (j - 1)) & 1), q, lo + j)
+        _zset!(b, Int((z >> (j - 1)) & 1), q, lo + j)
+    end
+end
+@inline function _dense_store_pair!(b::_QMBits, q, w, m, x, z)
+    @inbounds b.x[w, q] = x
+    @inbounds b.z[w, q] = z
+end
+
+@inline function _dense_phase_word!(p::Vector{Int}, w, m, l, h)
+    lo = (w - 1) * _WORD_BITS
+    @inbounds for j in 1:min(m - lo, _WORD_BITS)
+        delta = ((l >> (j - 1)) & 1) + 2 * ((h >> (j - 1)) & 1)
+        p[lo + j] = (p[lo + j] + Int(delta)) & 3
+    end
+end
+@inline _dense_phase_word!(p::Matrix{UInt64}, w, m, l, h) = _bit_phase_add!(p, w, l, h)
+
+@inline function _dense_cache_word!(c::Vector{Int}, w, m, delta)
+    _unpack_word!(c, 0, w, m, delta, true)
+end
+@inline _dense_cache_word!(c::Matrix{UInt64}, w, m, delta) = @inbounds c[w, 1] ⊻= delta
+
+function _dense_qubit_block!(b, phase, cache, out, m, prep)
+    k = prep.k
+    @inbounds for w in 1:_nwords(m)
+        for i in 1:2k
+            out[i] = 0
+        end
+        low = high = zero(UInt64)
+        for i in 1:2k
+            v = i <= k ? _dense_input_word(b, _xget, prep.targets[i], w, m) :
+                         _dense_input_word(b, _zget, prep.targets[i-k], w, m)
+            cross = zero(UInt64)
+            @simd for q in 1:k
+                xmask = _bit_word(prep.F[q, i])
+                if phase !== nothing
+                    cross ⊻= out[k+q] & xmask
+                end
+                out[q] ⊻= v & xmask
+                out[k+q] ⊻= v & _bit_word(prep.F[k+q, i])
+            end
+            if phase !== nothing
+                bit = v & _bit_word(prep.a[i])
+                high ⊻= (v & (cross ⊻ _bit_word(prep.a[i] >> 1))) ⊻ (low & bit)
+                low ⊻= bit
+            end
+        end
+        delta = zero(UInt64)
+        for i in 1:k
+            q = prep.targets[i]
+            if cache !== nothing
+                old = _dense_input_word(b, _xget, q, w, m) & _dense_input_word(b, _zget, q, w, m)
+                delta ⊻= old ⊻ (out[i] & out[k+i])
+            end
+            _dense_store_pair!(b, q, w, m, out[i], out[k+i])
+        end
+        phase === nothing || _dense_phase_word!(phase, w, m, low, high)
+        cache === nothing || _dense_cache_word!(cache, w, m, delta)
+    end
+    return nothing
+end
+
+function _dense_qubit!(tab, prep, L)
+    # The qubit rank workspace has at least 2n words, enough for one
+    # word per output coordinate even when the support is the whole register.
+    ws = tab.bit_workspace
+    if tab isa _BitTableau
+        _dense_qubit_block!(_stab(tab, L), _bit_phase_planes(tab), _bit_cache(tab), ws, tab.m, prep)
+    else
+        phase = prep.storephase ? _phase(tab) : nothing
+        _dense_qubit_block!(_stab(tab, L), phase, _qm_cache(tab), ws, tab.m, prep)
+    end
+    if tab isa DestabilizerTableau
+        _dense_qubit_block!(_destab(tab, L), nothing, nothing, ws, tab.m, prep)
+    end
+    tab.iscanonical = false
+    return tab
+end
