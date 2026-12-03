@@ -113,3 +113,24 @@ function _transpose_bytes!(dst::Matrix{UInt8}, r::Int, p::Ptr{UInt8}, src::F, R:
     end
     return dst
 end
+
+# The 8 × 8 byte matrix held in eight words (entry (k, i) is byte `i` of word
+# `k`, bytes least significant first), transposed: byte `k` of word `i` of the
+# result is byte `i` of word `k`. Each round exchanges the bytes with bit `j`
+# set of word `k` with the bytes without it of word `k + j`, for every `k`
+# without bit `j`, as `_t64` does with bits.
+@inline function _transpose_word_bytes(a::NTuple{8, UInt64})
+    a1, a2, a3, a4, a5, a6, a7, a8 = a
+    @inline function ex(u, v, s, m)
+        t = ((u >> s) ⊻ v) & m
+        return u ⊻ (t << s), v ⊻ t
+    end
+    m4, m2, m1 = 0x00000000ffffffff, 0x0000ffff0000ffff, 0x00ff00ff00ff00ff
+    a1, a5 = ex(a1, a5, 32, m4); a2, a6 = ex(a2, a6, 32, m4)
+    a3, a7 = ex(a3, a7, 32, m4); a4, a8 = ex(a4, a8, 32, m4)
+    a1, a3 = ex(a1, a3, 16, m2); a2, a4 = ex(a2, a4, 16, m2)
+    a5, a7 = ex(a5, a7, 16, m2); a6, a8 = ex(a6, a8, 16, m2)
+    a1, a2 = ex(a1, a2, 8, m1); a3, a4 = ex(a3, a4, 8, m1)
+    a5, a6 = ex(a5, a6, 8, m1); a7, a8 = ex(a7, a8, 8, m1)
+    return (a1, a2, a3, a4, a5, a6, a7, a8)
+end

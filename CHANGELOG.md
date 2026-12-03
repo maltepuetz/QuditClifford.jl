@@ -13,6 +13,19 @@ dependency bump — carries the `skip-changelog` label instead.
 - On a packed qudit-major `StabilizerTableau` with 2048 active generators,
   `apply!` of a random six-qubit `CliffordOperator` is about 140× faster
   (Intel Core i7-13700, Julia 1.13.4).
+- On qudit-major qubit tableaux with `eltype = UInt8`, `entanglement_entropy`,
+  `entanglement_profile`, `mutual_information`,
+  `conditional_mutual_information`, `tripartite_information`,
+  `entanglement_negativity` and `is_pure(tab; verify = true)` are faster
+  when a subsystem has four or more qubits, and take the same time as before
+  for smaller subsystems. On 256 to 2,048 qubits, `entanglement_profile`
+  takes 0.76 to 0.86 of its previous time, `is_pure(tab; verify = true)` 0.72
+  to 0.88, the half-chain `entanglement_entropy` 0.88 to 0.93, and
+  `mutual_information` and `entanglement_negativity` of two quarter chains
+  0.82 to 0.94. The profile, the half-chain entropy, the mutual information
+  and the negativity now take 0.87 to 0.99 of the time they take on
+  generator-major tableaux, where they took 1.04 to 1.22 (medians of three
+  to seven samples, Julia 1.13.4, Intel Core i7-13700).
 
 ## 0.6.0 - 2026-12-03
 

@@ -253,6 +253,90 @@ function _pack_sites_gf2!(
     return nw
 end
 
+# Qudit-major `UInt8` entries, which are 0 or 1 at d = 2, eight generators at
+# a time. A word loaded from a source column at byte `o` holds the entries of
+# generators o+1:o+8, one per byte. The eight sources of the sites in byte `k`
+# of a workspace word (X and Z of sites 4k+1:4k+4), shifted by 0:7 and OR-ed,
+# give a word whose byte `i` is byte `k` of the workspace word of generator
+# o+i+1, and a byte transpose of the eight such words gives the eight
+# workspace words. A last word with fewer than 32 sites reads its last site
+# again in their place and clears those bits. The transpose costs as much for
+# one site as for 32, so a word with fewer than `_PACK_BYTES_MIN_SITES` sites
+# is built as in the method above, which costs in proportion to the sites. The
+# generators past the last full eight are built bit by bit. Generators are
+# visited in blocks of 64, so the workspace lines a block writes stay in L1
+# while its site words are filled. Measured on an i7-13700 (n = 256-2048),
+# this took 0.09-0.20x the time of the method above for half or all of the
+# sites and 0.4-0.6x that of the generator-major `UInt8` packing; with the
+# transpose for every word, 1, 2 and 3 sites took 4.0-4.1x, 2.0-2.2x and
+# 1.28-1.45x the time of the method above, and 4 sites 0.96-1.08x.
+const _PACK_BYTES_MIN_SITES = 4
+
+function _pack_sites_gf2!(
+    W::AbstractMatrix{UInt64},
+    b::_QMBytes,
+    m::Int,
+    sites::AbstractVector,
+    N::Int,
+)
+    nw = cld(2N, _WORD_BITS)
+    checkbounds(W, 1:nw, 1:m)
+    X, Z = b.x, b.z
+    half = _WORD_BITS >> 1
+    m8 = m & ~7
+    sx, sz = stride(X, 2), stride(Z, 2)
+    GC.@preserve X Z begin
+        px = pointer(X)
+        dz = reinterpret(Int, UInt(pointer(Z)) - UInt(px))
+        @inbounds for j0 in 0:_WORD_BITS:(m8 - 1), w in 1:nw
+            k0 = half * (w - 1)
+            cnt = min(half, N - k0)
+            if cnt < _PACK_BYTES_MIN_SITES
+                j1 = min(j0 + _WORD_BITS, m8)
+                @simd for j in (j0 + 1):j1
+                    W[w, j] = zero(UInt64)
+                end
+                for t in 1:cnt
+                    q = Int(sites[k0 + t])
+                    @simd for j in (j0 + 1):j1
+                        W[w, j] |= ((X[j, q] % UInt64) << (2t - 2)) |
+                                   ((Z[j, q] % UInt64) << (2t - 1))
+                    end
+                end
+                continue
+            end
+            keep = cnt == half ? typemax(UInt64) : (UInt64(1) << (2cnt)) - UInt64(1)
+            s = ntuple(Val(_WORD_BITS)) do r
+                @inline
+                q = Int(sites[k0 + min((r + 1) >> 1, cnt)]) - 1
+                isodd(r) ? q * sx : dz + q * sz
+            end
+            for o in j0:8:(min(j0 + _WORD_BITS, m8) - 1)
+                B = ntuple(Val(8)) do k
+                    @inline
+                    acc = zero(UInt64)
+                    Base.Cartesian.@nexprs 8 r -> begin
+                        acc |= ltoh(unsafe_load(Ptr{UInt64}(px + s[8(k - 1) + r] + o))) << (r - 1)
+                    end
+                    acc
+                end
+                T = _transpose_word_bytes(B)
+                Base.Cartesian.@nexprs 8 i -> (W[w, o + i] = T[i] & keep)
+            end
+        end
+    end
+    @inbounds for j in (m8 + 1):m, w in 1:nw
+        k0 = half * (w - 1)
+        acc = zero(UInt64)
+        for t in 1:min(half, N - k0)
+            q = Int(sites[k0 + t])
+            acc |= ((X[j, q] % UInt64) << (2t - 2)) | ((Z[j, q] % UInt64) << (2t - 1))
+        end
+        W[w, j] = acc
+    end
+    return nw
+end
+
 # Rank over GF(2) of the columns of `W`, packed as above, on rows
 # 1:pivot_bits. Top-down column elimination like `rank_fp_cols!`, with the
 # same contract: pivots come from rows 1:pivot_bits only, the XOR updates run

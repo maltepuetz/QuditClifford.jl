@@ -700,3 +700,61 @@ rw_rows_alloc(ws, b, m) = @allocated RW._copy_generator_rows!(ws, b, m)
         end
     end
 end
+
+# At d = 2 a qudit-major `UInt8` block is packed into the bit workspace eight
+# generators at a time, by byte transposes of words (src/rank_workspaces.jl).
+@testset "qudit-major UInt8 packing is by words" begin
+    # The byte transpose itself, against a byte matrix.
+    rng = Xoshiro(20261204)
+    for _ in 1:20
+        a = ntuple(_ -> rand(rng, UInt64), 8)
+        t = RW._transpose_word_bytes(a)
+        @test all(((t[i + 1] >> (8k)) & 0xff) == ((a[k + 1] >> (8i)) & 0xff) for i in 0:7, k in 0:7)
+    end
+    for E in (UInt8, UInt16, Int)
+        A = RW._padded_block(E, 4, 0)
+        B = typeof(RW.XZBlock{RW.QuditMajor}(A, A))
+        sig = which(RW._pack_sites_gf2!, (Matrix{UInt64}, B, Int, Vector{Int}, Int)).sig
+        @test (Base.unwrap_unionall(sig).parameters[3] == RW._QMBytes) == (E === UInt8)
+    end
+    # Fewer than eight generators (no word of them), a multiple of eight, and
+    # eight or 64 plus some, around one and two blocks of 64; words with 1, 2,
+    # 3 and 4 sites (below and at `_PACK_BYTES_MIN_SITES`), alone and as the
+    # last word after 32 sites, and last words with 31 and 32 sites; site
+    # lists of other integer types, with a site twice and longer than `N`;
+    # padded blocks and blocks in plain matrices.
+    @test RW._PACK_BYTES_MIN_SITES == 4
+    for n in (5, 9, 64, 65, 72, 130, 300), m in (n, n - 1, 7, 8, 63, 64, 65, 129)
+        0 <= m <= n || continue
+        gb, pb = rw_block_pair(rng, UInt8, 2, n)
+        for qb in (pb, RW.XZBlock{RW.QuditMajor}(Matrix(pb.x), Matrix(pb.z)))
+            site_sets = Any[1:n, n:-1:1, randperm(rng, n)[1:max(1, n ÷ 3)],
+                            view(randperm(rng, n), 1:min(n, 33)), [n],
+                            Int32[n, 1], UInt16.(randperm(rng, n)[1:3]),
+                            randperm(rng, n)[1:4], [2, 1, 2, 5, 3],
+                            (randperm(rng, n), min(n, 3)),
+                            (randperm(rng, n), min(n, 35))]
+            n >= 36 && push!(site_sets, randperm(rng, n)[1:34], randperm(rng, n)[1:35],
+                             Int32.(randperm(rng, n)[1:36]))
+            n >= 64 && push!(site_sets, randperm(rng, n)[1:63], randperm(rng, n)[1:64])
+            for s in site_sets
+                sites, N = s isa Tuple ? s : (s, length(s))
+                nw = cld(2N, 64)
+                wg, wq, rg, rq = rw_both(UInt64, nw + 2, n + 1, gb, qb) do ws, b
+                    RW._pack_sites_gf2!(ws, b, m, sites, N)
+                end
+                @test wg == wq && rg == rq == nw
+                wg, wq, rg, rq = rw_both(UInt64, nw + 3, n, gb, qb) do ws, b
+                    RW._copy_sites!(ws, b, m, sites, N, 64)
+                end
+                @test wg == wq && rg == rq
+            end
+            sites = randperm(rng, n)
+            W = rw_sentinel(UInt64, cld(2n, 64), n)
+            for N in (n, min(n, 2))
+                rw_pack_alloc(W, qb, m, sites, N)
+                @test rw_pack_alloc(W, qb, m, sites, N) == 0
+            end
+        end
+    end
+end
