@@ -41,6 +41,36 @@ ts_eye(n) = Int.((1:n) .== (1:n)')
     end
 end
 
+# The block type in the signature of the method `f` dispatches to.
+ts_own_block(f, types) = Base.unwrap_unionall(which(f, types).sig).parameters[2]
+
+# Random entries loaded into every storage come back unchanged. The sizes put
+# rows and generators on either side of the 64-bit words of packed storage and
+# of the tiles of the unpacked qudit-major transpose.
+@testset "stabilizer_matrix in every storage" begin
+    for d in (2, 3, 257), n in (1, 7, 8, 15, 16, 17, 63, 64, 65, 130, 300)
+        rng = Xoshiro(1000d + n)
+        S = rand(rng, 0:(d - 1), 2n + 1, n)
+        S[2n + 1, :] .= rand(rng, 0:(ts_QC.phase_modulus(d) - 1), n)
+        D = rand(rng, 0:(d - 1), 2n, n)
+        E = d == 257 ? (UInt16, Int) : d == 2 ? (UInt8, Int, Bits) : (UInt8, Int)
+        for eltype in E, layout in (:generator, :qudit), TT in (StabilizerTableau, DestabilizerTableau)
+            tab = TT(d, n; eltype, layout)
+            ts_QC._load_stabilizer_matrix!(tab, S)
+            @test stabilizer_matrix(tab) == S
+            @test stabilizer_matrix(tab; layout = :qudit) == permutedims(S)
+            if TT === DestabilizerTableau
+                ts_QC._load_destabilizer_matrix!(tab, D)
+                @test destabilizer_matrix(tab) == D
+            end
+        end
+    end
+    # The packed blocks have methods of their own.
+    for B in (ts_QC._GMBits, ts_QC._QMBits)
+        @test ts_own_block(ts_QC._stacked_int_matrix, (B, Int)) == B
+    end
+end
+
 @testset "accessor layer" begin
     for d in (2, 3, 5), n in (1, 4, 7)
         rng = MersenneTwister(1000d + n)
@@ -454,7 +484,7 @@ const ts_BITBLOCK_OK = ("bit_block.jl", "tableau_storage.jl")
 # Every other file has none.
 const ts_RAW = r"(?<!\bop)(?<!\bg)\.[xz]\b|get(field|property)\(\s*[^,()]+,\s*:[xz]\b"
 const ts_RAW_OK = Dict(
-    "bit_block.jl" => 74,
+    "bit_block.jl" => 78,
     "rank_workspaces.jl" => 12,
     "span_decomposition.jl" => 8,
     "rank_copies_bits.jl" => 8,
