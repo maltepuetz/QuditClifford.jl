@@ -6,12 +6,16 @@ include(joinpath(@__DIR__, "env_switch.jl"))
 # The qudit-major span kernels (src/span_qudit_major.jl: the dense
 # coefficients, the in-span test, the phase exponent and the append hook of a
 # DestabilizerTableau) and the packed qudit-major append hook
-# (src/span_decomposition_bits.jl) against generator-major: after every `expect_int!`, `measure!`, gate and `reset!`,
-# both tableau types, every element type, with and without phases. Then each
-# internal path forced through the kernels' cutoff arguments against the
-# generic steps: the dense coefficients of a DestabilizerTableau, the in-span
-# test, the phase pass, and the in-span phase taken from the operand
-# (commuting generators, odd d). Then the kernels' allocations.
+# (src/span_decomposition_bits.jl) against generator-major: after every
+# `expect_int!`, `measure!`, gate, `reset!`, `dephase!`, `traceout!` and
+# `canonicalize_clip!`, both tableau types, every element type, with and
+# without phases. Then each internal path forced through the kernels' cutoff
+# arguments against the generic steps: the dense coefficients of a
+# DestabilizerTableau, the in-span test, the phase pass, and the in-span phase
+# taken from the operand (commuting generators, odd d). Then the unreduced
+# sums at their largest entries and run lengths, the phase on generators that
+# do not commute (`check = false`), and the kernels' allocations, appends
+# included.
 
 const SQ = QuditClifford
 const SQ_QM = SQ.QuditMajor()
@@ -66,6 +70,14 @@ function sq_inspan(rng, t, k)
     return GeneralPauli(mod.(S * a, d), rand(rng, 0:(d == 2 ? 3 : d - 1)))
 end
 
+# The same product as an `NPauli` when it acts on one to four qudits, so the
+# phase taken from the operand sees a few-qudit operand too.
+function sq_few(op::GeneralPauli, n)
+    supp = [q for q in 1:n if op.xz[q] != 0 || op.xz[n + q] != 0]
+    1 <= length(supp) <= 4 || return op
+    return NPauli(Tuple(supp), Tuple(op.xz[supp]), Tuple(op.xz[n .+ supp]), op.phase)
+end
+
 sq_pair(a, b, n, d) = mod(sum(a[1:n] .* b[(n + 1):(2n)]) - sum(a[(n + 1):(2n)] .* b[1:n]), d)
 
 # A Pauli commuting with every generator of the DestabilizerTableau `t`: a
@@ -92,7 +104,7 @@ function sq_random_op(rng, t)
     n, d = t.n, t.d
     e() = rand(rng, 0:(d - 1))
     r = rand(rng)
-    r < 0.2 && return sq_inspan(rng, t, rand(rng, 1:3))
+    r < 0.2 && return sq_few(sq_inspan(rng, t, rand(rng, 1:3)), n)
     r < 0.35 && return sq_inspan(rng, t, t.m)
     r < 0.45 && t isa DestabilizerTableau && return sq_logical(rng, t)
     r < 0.6 && return SinglePauli(rand(rng, 1:n), e(), e(), rand(rng, 0:3))
@@ -130,6 +142,19 @@ end
             elseif r < 0.25 && TT === StabilizerTableau
                 canonicalize!(g)
                 canonicalize!(q)
+            elseif r < 0.3
+                # The channels and the clipped gauge move support bounds too.
+                k = rand(rng, 1:3)
+                site = rand(rng, 1:n)
+                if k == 1
+                    op = SinglePauli(site, rand(rng, 0:(d - 1)), rand(rng, 0:(d - 1)))
+                    ok &= sq_try(() -> dephase!(g, op)) == sq_try(() -> dephase!(q, op))
+                elseif k == 2
+                    traceout!(g, [site])
+                    traceout!(q, [site])
+                else
+                    ok &= sq_try(() -> canonicalize_clip!(g)) == sq_try(() -> canonicalize_clip!(q))
+                end
             elseif r < 0.6
                 op = sq_random_op(rng, g)
                 ok &= sq_try(() -> expect_int!(g, op)) == sq_try(() -> expect_int!(q, op))
@@ -248,8 +273,10 @@ sq_nonzero(t) = count(!iszero, view(t.c_workspace, 1:t.m))
             if in_ref
                 ok &= SQ._phase_exponent_in_span!(t, L, op) == k_ref
                 cached = TT === DestabilizerTableau || t.iscanonical
+                few = op isa SQ._BuiltinFewQuditPauli
                 storephase &&
-                    hit(d != 2 && cached ? :inspan_commuting : :inspan_columns)
+                    hit(d != 2 && cached ? (few ? :inspan_commuting_few : :inspan_commuting) :
+                        :inspan_columns)
             end
             ok || (@error "kernel differs" TT d E storephase kind trial op; break)
         end
@@ -257,7 +284,7 @@ sq_nonzero(t) = count(!iszero, view(t.c_workspace, 1:t.m))
     end
     for key in (:res_zero, :res_listed, :res_dense, :phase_single_weighted, :phase_single_cached,
                 :phase_listed_weighted, :phase_listed_cached, :phase_dense_weighted, :phase_dense_cached,
-                :inspan_commuting, :inspan_columns, :coeffs_columns)
+                :inspan_commuting, :inspan_commuting_few, :inspan_columns, :coeffs_columns)
         @test get(hits, key, 0) > 0
     end
     Sys.WORD_SIZE == 64 && @test get(hits, :fallback, 0) > 0
@@ -321,6 +348,100 @@ end
     Sys.WORD_SIZE == 64 && @test get(hits, :fallback, 0) > 0
 end
 
+@testset "qudit-major span sums at their bounds" begin
+    # Every entry and coefficient d - 1, the largest the unreduced sums meet,
+    # over more rows than one reduction run, against BigInt.
+    for (d, E, m) in ((2, UInt8, 1000), (251, UInt8, 70_000), (257, UInt16, 70_000),
+                      (65521, UInt16, 5000))
+        e = d - 1
+        B = SQ._qm_scan_chunk(d, m)
+        @test B >= 1
+        # The longest run that fits, and no longer.
+        fits(b) = big(e) + b * big(e)^2 <= typemax(UInt32) &&
+                  b * big(e)^2 * (big(e) + b * big(e)^2) <= typemax(UInt64)
+        @test fits(B)
+        @test B == clamp(m, 1, 1 << 24) || !fits(B + 1)
+        a = fill(E(e), m)
+        c = fill(e, m)
+        idx = collect(1:m)
+        buf = zeros(Int, m)
+        # S_j = (j - 1) e^2, so Σ_j e e S_j = e^4 m (m - 1) / 2.
+        cross = mod(big(e)^4 * (big(m) * (m - 1) ÷ 2), d)
+        xz = mod(big(e)^3 * m, d)
+        for b in unique((B, min(B, 7)))
+            cr, s = SQ._qm_cross_column(a, a, a, a, buf, m, d, b)
+            @test mod(cr, d) == cross && mod(s, d) == xz
+            cr, s = SQ._qm_cross_column_listed(c, c, a, a, idx, m, d, b)
+            @test cr == cross && s == xz
+        end
+        if SQ._qm_dot_fits(d, m)
+            @test SQ._qm_dot(a, a) == big(e)^2 * m
+            @test SQ._qm_dot_listed(c, a, idx, m) == big(e)^2 * m
+        end
+    end
+    @test SQ._qm_scan_chunk(65537, 10) == 0
+    @test !SQ._qm_span_fits(65537, 10)
+    # 40 (d-1)^2 fits Int32 at d = 6007, the dense coefficients' 80 (d-1)^2
+    # does not: a 32-bit host takes the generic pairings there.
+    @test SQ._qm_pairings_fit(6007, 40) == (Sys.WORD_SIZE == 64)
+    g = sq_fixture(DestabilizerTableau, 6007, UInt16, true, :mixed, 40, 11)
+    t = qudit_major!(copy(g))
+    rng = Xoshiro(12)
+    for _ in 1:4
+        v = rand(rng, 0:6006, 80)
+        c_ref = copy(SQ._coeffs_from_destab_dense_generic!(t, SQ_QM, v)[1:t.m])
+        @test SQ._coeffs_from_destab_dense!(t, SQ_QM, v)[1:t.m] == c_ref
+    end
+end
+
+@testset "qudit-major phase on generators that do not commute" begin
+    # A tableau built with check = false from random generators. The column
+    # pass multiplies them out in order, as the generic phase does. The phase
+    # taken from the operand assumes they commute and can differ, which is
+    # documented (src/span_qudit_major.jl, the expect_int! docstring).
+    L = SQ_QM
+    GM = SQ.GeneratorMajor()
+    differs = 0
+    for TT in (StabilizerTableau, DestabilizerTableau),
+        (d, E) in ((2, UInt8), (3, UInt8), (5, UInt16), (7, Int)), n in (6, 40), seed in 1:4
+
+        rng = Xoshiro(seed + 10n + d)
+        m = TT === DestabilizerTableau ? n : rand(rng, 1:n)
+        M = rand(rng, 0:(d - 1), 2n + 1, m)
+        d == 2 && (M[end, :] .= rand(rng, 0:3, m))
+        g = TT(d, M; eltype = E, storephase = true, layout = :generator, check = false)
+        q = qudit_major!(copy(g))
+        stab = SQ._stab(q, L)
+        S = stabilizer_matrix(g)[1:(2n), 1:m]
+        ok = true
+        for trial in 1:6
+            c = [rand(rng) < (trial <= 3 ? 0.15 : 0.8) ? rand(rng, 1:(d - 1)) : 0 for _ in 1:m]
+            g.c_workspace[1:m] .= c
+            k_ref = SQ._phase_exponent_generic!(g, GM)
+            for div in (1, typemax(Int)), blk in unique(min.((0, 1, 3), SQ._qm_scan_chunk(d, m)))
+                q.c_workspace[1:m] .= c
+                ok &= SQ._qm_phase_exponent!(q, L, stab, div, blk) == k_ref
+            end
+            q.c_workspace[1:m] .= c
+            differs += SQ._phase_exponent_in_span!(q, L, GeneralPauli(mod.(S * c, d), 0)) != k_ref
+        end
+        @test ok
+    end
+    # The documented difference occurs (odd d, with a valid xdotz_cache).
+    @test differs > 0
+end
+
+# The allocations of one `measure!` that appends `op` to a fresh copy of
+# `t0`, after a warm-up on another copy, and whether it appended.
+function sq_append_allocations(t0, op)
+    r = Xoshiro(1)
+    measure!(r, copy(t0), op; outcome = 0, phase_policy = 1)
+    u = copy(t0)
+    m0 = u.m
+    a = @allocated measure!(r, u, op; outcome = 0, phase_policy = 1)
+    return a, u.m == m0 + 1
+end
+
 function sq_allocations(f, t)
     for _ in 1:3
         f(t)
@@ -353,6 +474,25 @@ end
         for div in (1, typemax(Int))
             @test sq_allocations(x -> SQ._qm_in_span!(x, L, stab, dense, div), t) == 0
             @test sq_allocations(x -> SQ._qm_phase_exponent!(x, L, stab, div, 1), t) == 0
+        end
+    end
+    # The appending branch of measure!, the append hooks (packed ones too)
+    # included, on a fresh copy each time: a single-qudit Z and, on a
+    # DestabilizerTableau, a dense operator commuting with every generator.
+    for (d, E) in ((2, UInt8), (2, Bits), (3, UInt8), (257, UInt16)),
+        TT in (StabilizerTableau, DestabilizerTableau)
+
+        n = 64
+        t0 = TT(d, n; state = :mixed, eltype = E, storephase = true, layout = :qudit)
+        for q in 1:2:n
+            measure!(Xoshiro(q), t0, SinglePauli(q, 0, 1); outcome = 0)
+        end
+        ops = Any[SinglePauli(2, 0, 1)]
+        TT === DestabilizerTableau && push!(ops, sq_logical(Xoshiro(3), t0; sites = 2:2:n))
+        for op in ops
+            a, appended = sq_append_allocations(t0, op)
+            @test appended
+            @test a == 0
         end
     end
 end
