@@ -1392,3 +1392,46 @@ end
         end
     end
 end
+
+@testset "Stored dense operators at full rank and on sparse inputs" begin
+    rng = Xoshiro(821)
+    for (n, k, d, E, state) in ((64, 64, 2, Bits, :random),
+                                (128, 64, 2, Bits, :disjoint),
+                                (128, 13, 2, UInt8, :product),
+                                (64, 12, 257, UInt16, :product),
+                                (128, 13, 7, UInt8, :product),
+                                (64, 13, 65537, Int, :product),
+                                (64, 13, 65537, Int, :random)),
+        TT in (StabilizerTableau, DestabilizerTableau), sp in (false, true),
+        layout in (:qudit, :generator)
+        refE = d <= 255 ? UInt8 : Int
+        invmod = QC.JustInTimeInvMod()
+        initial = state === :disjoint ? :mixed : :product
+        tab = TT(d, n; state = initial, layout, eltype = E, storephase = sp, inversemod = invmod)
+        ref = TT(d, n; state = initial, layout = :generator, eltype = refE, storephase = sp, inversemod = invmod)
+        if state === :random
+            random_state!(Xoshiro(n), tab)
+            random_state!(Xoshiro(n), ref)
+        elseif state === :disjoint
+            for t in (tab, ref), q in (n-1, n)
+                measure!(t, SinglePauli(q, 0, 1); outcome = 0)
+            end
+        end
+        @test tab.m == ref.m == (state === :disjoint ? 2 : n)
+        for _ in 1:2
+            targets = state === :disjoint ? randperm(rng, k) : randperm(rng, n)[1:k]
+            U = random_clifford(rng, d, targets)
+            p = QC._prepare(U, d, ref.inversemod, sp)
+            QC._before_gate!(ref, QC.GeneratorMajor(), p.targets)
+            QC._apply_columns_generic!(ref, p, QC.GeneratorMajor())
+            apply!(tab, U)
+            @test stabilizer_matrix(tab) == stabilizer_matrix(ref)
+            @test tab.iscanonical == ref.iscanonical
+            if TT === DestabilizerTableau
+                @test destabilizer_matrix(tab) == destabilizer_matrix(ref)
+                @test tab.xdotz_cache == ref.xdotz_cache
+            end
+            @test stored_apply_allocations(copy(tab), U) == 0
+        end
+    end
+end

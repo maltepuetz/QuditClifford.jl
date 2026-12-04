@@ -211,7 +211,7 @@ end
 @inline _qm_cache(::AbstractTableau) = nothing
 @inline _qm_cache(tab::DestabilizerTableau) = tab.xdotz_cache
 
-# For a wide operator, a product state's input columns can have just one
+# A product state's input columns can have just one
 # occupied generator. Index those generators in the available phase scratch.
 # Abandon the scan as soon as a full SIMD column update costs less.
 function _dense_sparse_column!(X, Z, prep, i, src, rows)
@@ -231,7 +231,8 @@ function _dense_sparse_column!(X, Z, prep, i, src, rows)
         for h in 1:count
             j = rows[h]
             v = Int(src[j])
-            # At most (d-1)^2 + (d-1), within the fast dot bound.
+            # Narrow outputs stay reduced. For Int, the fast dot bound also
+            # covers an output containing unreduced products from earlier columns.
             X[j, q] = mod(Int(X[j, q]) + fx * v, prep.d)
             Z[j, q] = mod(Int(Z[j, q]) + fz * v, prep.d)
         end
@@ -244,6 +245,9 @@ end
 function _dense_odd_block!(b::_QMBlock, phase, cache, ws, dotdelta, linear, m, prep)
     k, d = prep.k, prep.d
     X, Z = b.x, b.z
+    # Short gates at d = 3 already reduce each column with cheap additions.
+    sparse = 2k > _DENSE_MATVEC_ROWWISE_MAX_S ||
+             (d > 3 && _dense_sparse_sample(b, prep.targets, m))
     @inbounds for i in 1:k
         q = prep.targets[i]
         @simd for j in 1:m
@@ -255,13 +259,31 @@ function _dense_odd_block!(b::_QMBlock, phase, cache, ws, dotdelta, linear, m, p
     end
     @inbounds for i in 1:2k
         src = i <= k ? view(ws, 1:m, i) : view(ws, m+1:2m, i-k)
-        if 2k > _DENSE_MATVEC_ROWWISE_MAX_S && _dense_sparse_column!(X, Z, prep, i, src, dotdelta)
+        if sparse && _dense_sparse_column!(X, Z, prep, i, src, dotdelta)
             continue
         end
         for r in 1:k
             q = prep.targets[r]
-            addmul_mod!(view(X, 1:m, q), src, prep.F[r, i], d)
-            addmul_mod!(view(Z, 1:m, q), src, prep.F[k+r, i], d)
+            if eltype(X) === Int
+                # The fast tier bounds all 2k products together. Keep the sum
+                # in the output column and pay for one reduction per entry.
+                fx, fz = prep.F[r, i], prep.F[k+r, i]
+                @simd for j in 1:m
+                    X[j, q] += fx * src[j]
+                    Z[j, q] += fz * src[j]
+                end
+            else
+                addmul_mod!(view(X, 1:m, q), src, prep.F[r, i], d)
+                addmul_mod!(view(Z, 1:m, q), src, prep.F[k+r, i], d)
+            end
+        end
+    end
+    if eltype(X) === Int
+        @inbounds for q in prep.targets
+            @simd for j in 1:m
+                X[j, q] = mod(X[j, q], d)
+                Z[j, q] = mod(Z[j, q], d)
+            end
         end
     end
     phase === nothing && cache === nothing && return nothing

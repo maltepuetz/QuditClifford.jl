@@ -284,10 +284,12 @@ function _dense_qubit_block!(b, phase, cache, out, m, prep)
         for i in 1:2k
             out[i] = 0
         end
-        low = high = zero(UInt64)
+        occupied = low = high = zero(UInt64)
         for i in 1:2k
             v = i <= k ? _dense_input_word(b, _xget, prep.targets[i], w, m) :
                          _dense_input_word(b, _zget, prep.targets[i-k], w, m)
+            iszero(v) && continue
+            occupied |= v
             cross = zero(UInt64)
             @simd for q in 1:k
                 xmask = _bit_word(prep.F[q, i])
@@ -303,6 +305,7 @@ function _dense_qubit_block!(b, phase, cache, out, m, prep)
                 low ⊻= bit
             end
         end
+        iszero(occupied) && continue
         delta = zero(UInt64)
         for i in 1:k
             q = prep.targets[i]
