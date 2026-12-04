@@ -790,6 +790,47 @@ end
 @noinline _apply_columns!(tab::AbstractTableau, prep::AbstractPreparedClifford,
                           L::TableauLayout) = _apply_columns_generic!(tab, prep, L)
 
+# In the standard product-state basis each generator occupies one site.
+# Sample up to eight sites in three generators to choose a traversal. Both
+# kernels apply the operator to every occupied target.
+function _dense_sparse_sample(b, targets, m)
+    @inbounds for j in (1, cld(m, 2), m)
+        hits = 0
+        for i in 1:min(8, length(targets))
+            q = targets[i]
+            hits += !iszero(_xget(b, q, j) | _zget(b, q, j))
+            hits > 1 && return false
+        end
+    end
+    return true
+end
+
+# On random qubit tableaux the word kernel wins from two generators in
+# either layout. At odd d the column setup takes longer to repay once the
+# generic matvec can accumulate contiguous matrix columns (i7-13700).
+@noinline function _apply_columns!(tab::AbstractTableau, prep::PreparedDenseClifford,
+                                  L::TableauLayout)
+    if prep.fast
+        if prep.d == 2
+            if tab.m >= 2
+                # Packed qudit-major words need no gather or scatter. Where
+                # these cost more, sparse generators favor the generic loop.
+                if (L isa GeneratorMajor || (!(tab isa _BitTableau) && tab.m < 8)) &&
+                        _dense_sparse_sample(_stab(tab, L), prep.targets, tab.m) &&
+                        (!(tab isa DestabilizerTableau) ||
+                         _dense_sparse_sample(_destab(tab, L), prep.targets, tab.m))
+                    return _apply_columns_generic!(tab, prep, L)
+                end
+                return _dense_qubit!(tab, prep, L)
+            end
+        elseif L isa QuditMajor
+            min_m = 2 * prep.k <= _DENSE_MATVEC_ROWWISE_MAX_S ? 4 : 64
+            tab.m >= min_m && return _dense_odd!(tab, prep, L)
+        end
+    end
+    return _apply_columns_generic!(tab, prep, L)
+end
+
 # A qudit-major tableau runs the tuple backing's `fast` tier through the
 # kernel of src/apply_qudit_major.jl, one SIMD loop over the generators in the
 # lane `_clifford_lane` chooses, derived once per gate; each branch names its

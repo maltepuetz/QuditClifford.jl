@@ -210,3 +210,121 @@ end
 
 @inline _qm_cache(::AbstractTableau) = nothing
 @inline _qm_cache(tab::DestabilizerTableau) = tab.xdotz_cache
+
+# A product state's input columns can have just one
+# occupied generator. Index those generators in the available phase scratch.
+# Abandon the scan as soon as a full SIMD column update costs less.
+function _dense_sparse_column!(X, Z, prep, i, src, rows)
+    count = 0
+    limit = length(src) ÷ 8
+    @inbounds for j in eachindex(src)
+        if !iszero(src[j])
+            count == limit && return false
+            count += 1
+            rows[count] = j
+        end
+    end
+    count == 0 && return true
+    @inbounds for r in 1:prep.k
+        q = prep.targets[r]
+        fx, fz = prep.F[r, i], prep.F[prep.k+r, i]
+        for h in 1:count
+            j = rows[h]
+            v = Int(src[j])
+            # Narrow outputs stay reduced. For Int, the fast dot bound also
+            # covers an output containing unreduced products from earlier columns.
+            X[j, q] = mod(Int(X[j, q]) + fx * v, prep.d)
+            Z[j, q] = mod(Int(Z[j, q]) + fz * v, prep.d)
+        end
+    end
+    return true
+end
+
+# Keep the original target columns in the rank workspace until their last use.
+# Column i holds the old X and Z on target i, in two runs of m entries.
+function _dense_odd_block!(b::_QMBlock, phase, cache, ws, dotdelta, linear, m, prep)
+    k, d = prep.k, prep.d
+    X, Z = b.x, b.z
+    # Short gates at d = 3 already reduce each column with cheap additions.
+    sparse = 2k > _DENSE_MATVEC_ROWWISE_MAX_S ||
+             (d > 3 && _dense_sparse_sample(b, prep.targets, m))
+    @inbounds for i in 1:k
+        q = prep.targets[i]
+        @simd for j in 1:m
+            ws[j, i] = X[j, q]
+            ws[m+j, i] = Z[j, q]
+            X[j, q] = 0
+            Z[j, q] = 0
+        end
+    end
+    @inbounds for i in 1:2k
+        src = i <= k ? view(ws, 1:m, i) : view(ws, m+1:2m, i-k)
+        if sparse && _dense_sparse_column!(X, Z, prep, i, src, dotdelta)
+            continue
+        end
+        for r in 1:k
+            q = prep.targets[r]
+            if eltype(X) === Int
+                # The fast tier bounds all 2k products together. Keep the sum
+                # in the output column and pay for one reduction per entry.
+                fx, fz = prep.F[r, i], prep.F[k+r, i]
+                @simd for j in 1:m
+                    X[j, q] += fx * src[j]
+                    Z[j, q] += fz * src[j]
+                end
+            else
+                addmul_mod!(view(X, 1:m, q), src, prep.F[r, i], d)
+                addmul_mod!(view(Z, 1:m, q), src, prep.F[k+r, i], d)
+            end
+        end
+    end
+    if eltype(X) === Int
+        @inbounds for q in prep.targets
+            @simd for j in 1:m
+                X[j, q] = mod(X[j, q], d)
+                Z[j, q] = mod(Z[j, q], d)
+            end
+        end
+    end
+    phase === nothing && cache === nothing && return nothing
+    # φ = (a - D/2)·v + (x′·z′ - x·z)/2. Both the linear dot and
+    # either sign of the difference fit by clifford_fast_dots(2k, d).
+    fill!(view(dotdelta, 1:m), 0)
+    phase === nothing || fill!(view(linear, 1:m), 0)
+    @inbounds for i in 1:k
+        q = prep.targets[i]
+        if phase !== nothing
+            ax = sub_mod(prep.a[i], mod(prep.inv2 * prep.D[i], d), d)
+            az = sub_mod(prep.a[k+i], mod(prep.inv2 * prep.D[k+i], d), d)
+        end
+        @simd for j in 1:m
+            x, z = Int(ws[j, i]), Int(ws[m+j, i])
+            dotdelta[j] += Int(X[j, q]) * Int(Z[j, q]) - x * z
+            if phase !== nothing
+                linear[j] += ax * x + az * z
+            end
+        end
+    end
+    @inbounds for j in 1:m
+        delta = mod(dotdelta[j], d)
+        if phase !== nothing
+            phi = mod(mod(linear[j], d) + prep.inv2 * delta, d)
+            phase[j] = add_mod(phase[j], phi, d)
+        end
+        if cache !== nothing
+            cache[j] = add_mod(cache[j], delta, d)
+        end
+    end
+    return nothing
+end
+
+function _dense_odd!(tab, prep, L::QuditMajor)
+    ws, dotdelta, linear = tab.rank_workspace, tab.c_workspace, tab.zacc_workspace
+    phase = prep.storephase ? _phase(tab) : nothing
+    _dense_odd_block!(_stab(tab, L), phase, _qm_cache(tab), ws, dotdelta, linear, tab.m, prep)
+    if tab isa DestabilizerTableau
+        _dense_odd_block!(_destab(tab, L), nothing, nothing, ws, dotdelta, linear, tab.m, prep)
+    end
+    tab.iscanonical = false
+    return tab
+end

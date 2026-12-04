@@ -877,3 +877,13 @@ end
         _assert_duality(t)
     end
 end
+
+@testset "Dense stored Clifford preserves duality and the live cache" begin
+    rng = Xoshiro(173)
+    for d in (2, 3)
+        tab = random_state!(rng, DestabilizerTableau(d, 18); m = 17)
+        apply!(tab, random_clifford(rng, d, randperm(rng, tab.n)[1:6]))
+        _assert_duality(tab)
+        _assert_active_cache(tab)
+    end
+end
