@@ -26,7 +26,7 @@ dependency bump — carries the `skip-changelog` label instead.
   | 1000003, `Int` | 1024 | 9.4 → 2.0 µs | 8.8 → 2.1 µs | 32.0 → 1.4 µs | 32.6 → 2.5 µs | 32.6 → 1.6 µs |
 
   `Multiplier` and `PauliGate` are faster as well, and so are the gates on a
-  `StabilizerTableau`, the one-qudit gates there by smaller factors (1.1 to
+  `StabilizerTableau`, `Fourier` and `Phase` there by smaller factors (1.1 to
   1.5 at `d = 2` and `d = 3` with `UInt8` entries). Generator-major tableaux,
   stored `CliffordOperator`s and `eltype = Int` tableaux with
   `4 (d-1)^2 > typemax(Int)` take the same time as before. One case can be
