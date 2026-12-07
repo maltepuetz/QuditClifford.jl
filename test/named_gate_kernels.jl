@@ -368,4 +368,58 @@ end
     @test v[1:40] == mod.(v0[1:40] .+ w8[1:40], 7) && v[41:50] == v0[41:50]
 end
 
+
+@testset "kernel pieces called on their own" begin
+    rng = Xoshiro(31)
+    # The lane loops, in both lanes where the host has two.
+    lanes = Any[(UInt32, 5), (UInt32, 4093), (UInt32, 23167), (UInt, 4093)]
+    Sys.WORD_SIZE == 64 && push!(lanes, (UInt32, 65521), (UInt, 65537), (UInt, 1000003))
+    for (W, d) in lanes
+        x = rand(rng, 0:d - 1, 301); y = rand(rng, 0:d - 1, 301)
+        x[1:3] .= (d - 1, 0, d - 1); y[1:3] .= (d - 1, d - 1, 0)
+        X, Y = big.(x), big.(y)
+        for a in (2, d - 2, rand(rng, 0:d - 1))
+            w = copy(x)
+            @test ng_QC._addmul_lane!(W, w, y, a, d) === w && w == mod.(X .+ a .* Y, d)
+            w = copy(x)
+            @test ng_QC._mulcopy_lane!(W, w, y, a, d) === w && w == mod.(a .* Y, d)
+            w = copy(x)
+            @test ng_QC._scale_lane!(W, w, a, d) === w && w == mod.(a .* X, d)
+        end
+        w = similar(x)
+        @test ng_QC._mulcols_lane!(W, w, x, y, d) === w && w == mod.(X .* Y, d)
+        @test ng_QC._choose2_lane!(W, w, x, d) === w && w == mod.((X .* (X .- 1)) .÷ 2, d)
+    end
+    # The steps of `_named_apply!`, one call each, against `apply!`.
+    L = ng_QC.QuditMajor()
+    for TT in (StabilizerTableau, DestabilizerTableau),
+        (d, E) in ((2, Bits), (2, UInt8), (3, UInt8), (257, UInt16), (5, Int)),
+        storephase in (true, false)
+
+        t = TT(d, 70; eltype = E, storephase, layout = :qudit)
+        random_state!(rng, t; m = 70)
+        for g in (Fourier(3), Phase(69), Multiplier(2, d - 1), PauliGate(5, 1, d - 1),
+                  SUM(1, 70, d - 1), CPhase(64, 65, 1), SWAP(7, 66))
+            u = copy(t)
+            apply!(u, g)
+            r = ng_QC._named_residues(g, d, t.inversemod)
+            ng_QC._before_gate!(t, L, ng_QC._clifford_targets(g))
+            if E === Bits
+                nw = ng_QC._nwords(t.m)
+                ng_QC._bit_named!(ng_QC._stab(t, L), ng_QC._bit_phase_planes(t),
+                                  ng_QC._bit_cache(t), nw, g, r)
+                ng_QC._bit_named_duals!(t, L, nw, g, r)
+            else
+                stab = ng_QC._stab(t, L)
+                phase = storephase ? ng_QC._phase(t) : nothing
+                ng_QC._named_deltas!(t, stab, t.m, d, phase, ng_QC._qm_cache(t), g, r)
+                ng_QC._named_block!(stab, t.m, d, g, r)
+                ng_QC._named_duals!(t, L, t.m, d, g, r)
+            end
+            t.iscanonical = false
+            @test ng_same(t, u)
+        end
+    end
+end
+
 end

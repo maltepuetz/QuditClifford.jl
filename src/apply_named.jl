@@ -121,8 +121,8 @@ const _NAMED_LANE32_MAX = 1 << 16
 # `mod` per entry; the lanes above take 0.6 and 0.4 of those times (d = 31
 # and d = 1000003, 4096 entries). Inputs are reduced, `0 <= a < d`, and `dst`
 # and `src` do not alias, as the primitives require.
-@inline _named_wide(::Type{Int}, a::Int, d::Int) = !(a <= 1 || a == d - 1)
-@inline _named_wide(::Type{<:_NarrowEltype}, ::Int, ::Int) = false
+@inline _named_wide(::Type{E}, a::Int, d::Int) where {E<:_StorageEltype} =
+    E === Int && !(a <= 1 || a == d - 1)
 
 @inline function _addmul_lane!(::Type{W}, dst::AbstractVector{Int},
                                src::AbstractVector{Int}, a::Int, d::Int) where {W<:Unsigned}
