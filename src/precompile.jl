@@ -78,7 +78,10 @@ PrecompileTools.@setup_workload begin
         # noticeably slows loading the package.
         for TT in (StabilizerTableau, DestabilizerTableau)
             tab = TT(257, 4; state=:ghz)
-            apply!(tab, Fourier(1)); apply!(tab, SUM(1, 2))
+            # Each named gate has its own qudit-major kernel.
+            for g in gates
+                apply!(tab, g)
+            end
             measure!(rng, tab, SinglePauli(1, 1, 0))
             measure!(rng, tab, SinglePauli(2, 0, 1); outcome=0)
             entanglement_entropy(tab, [1, 2])

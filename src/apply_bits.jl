@@ -225,6 +225,139 @@ end
 @noinline _apply_columns!(tab::_BitTableau, prep::PreparedClifford{K,S},
                           L::GeneratorMajor) where {K,S} = _bit_apply!(tab, L, _bit_prep(prep))
 
+########################################
+# Gate-specific word loops             #
+########################################
+#
+# The named gates on a qudit-major packed tableau, one loop over the words of
+# the target columns each, from the closed forms tabulated in
+# src/apply_named.jl at `d = 2`: `SUM` is two XORs per word and has no phase
+# or cache delta, `CPhase` adds `2 x1 x2` to the phase, the Fourier gate swaps
+# its columns and adds `2 x z`, the phase gate adds `x` to the phase and to the
+# cache, a Pauli gate adds `2 (z0 x + x0 z)` and writes no exponent, and the
+# multiplier is the identity. `_bit_named!(b, P, C, nw, g, r)` runs the gate on
+# the first `nw` words of block `b`, with `P` the phase planes and `C` the
+# cache plane (`nothing`: none) and `r = _named_residues(g, …)`. Every output
+# word is zero where its input words are, so the bits past `m` stay zero.
+# test/named_gate_kernels.jl compares each loop with `_bit_gate!`.
+
+@inline function _bit_named!(b::_QMBits, P::Union{Nothing,Matrix{UInt64}},
+                             C::Union{Nothing,Matrix{UInt64}}, nw::Int, g::Fourier,
+                             ::Tuple{})
+    x = view(b.x, :, g.qudit)
+    z = view(b.z, :, g.qudit)
+    @inbounds @simd ivdep for w in 1:nw
+        xv = x[w]
+        zv = z[w]
+        x[w] = zv
+        z[w] = xv
+        P === nothing || (P[w, 2] ⊻= xv & zv)
+    end
+    return nothing
+end
+
+@inline function _bit_named!(b::_QMBits, P::Union{Nothing,Matrix{UInt64}},
+                             C::Union{Nothing,Matrix{UInt64}}, nw::Int, g::Phase,
+                             ::Tuple{})
+    x = view(b.x, :, g.qudit)
+    z = view(b.z, :, g.qudit)
+    @inbounds @simd ivdep for w in 1:nw
+        xv = x[w]
+        z[w] ⊻= xv
+        P === nothing || _bit_phase_add!(P, w, xv, UInt64(0))
+        C === nothing || (C[w, 1] ⊻= xv)
+    end
+    return nothing
+end
+
+@inline _bit_named!(::_QMBits, ::Union{Nothing,Matrix{UInt64}},
+                    ::Union{Nothing,Matrix{UInt64}}, ::Int, ::Multiplier,
+                    ::NTuple{2,Int}) = nothing
+
+@inline function _bit_named!(b::_QMBits, P::Union{Nothing,Matrix{UInt64}},
+                             C::Union{Nothing,Matrix{UInt64}}, nw::Int, g::PauliGate,
+                             r::NTuple{2,Int})
+    (P === nothing || (r[1] == 0 && r[2] == 0)) && return nothing
+    x = view(b.x, :, g.qudit)
+    z = view(b.z, :, g.qudit)
+    x0 = _bit_word(r[1])
+    z0 = _bit_word(r[2])
+    @inbounds @simd ivdep for w in 1:nw
+        P[w, 2] ⊻= (z0 & x[w]) ⊻ (x0 & z[w])
+    end
+    return nothing
+end
+
+@inline function _bit_named!(b::_QMBits, P::Union{Nothing,Matrix{UInt64}},
+                             C::Union{Nothing,Matrix{UInt64}}, nw::Int, g::SUM,
+                             r::Tuple{Int})
+    r[1] == 0 && return nothing
+    xc = view(b.x, :, g.control)
+    zc = view(b.z, :, g.control)
+    xt = view(b.x, :, g.target)
+    zt = view(b.z, :, g.target)
+    @inbounds @simd ivdep for w in 1:nw
+        xt[w] ⊻= xc[w]
+        zc[w] ⊻= zt[w]
+    end
+    return nothing
+end
+
+@inline function _bit_named!(b::_QMBits, P::Union{Nothing,Matrix{UInt64}},
+                             C::Union{Nothing,Matrix{UInt64}}, nw::Int, g::CPhase,
+                             r::Tuple{Int})
+    r[1] == 0 && return nothing
+    x1 = view(b.x, :, g.qudit1)
+    z1 = view(b.z, :, g.qudit1)
+    x2 = view(b.x, :, g.qudit2)
+    z2 = view(b.z, :, g.qudit2)
+    @inbounds @simd ivdep for w in 1:nw
+        u = x1[w]
+        v = x2[w]
+        z1[w] ⊻= v
+        z2[w] ⊻= u
+        P === nothing || (P[w, 2] ⊻= u & v)
+    end
+    return nothing
+end
+
+@inline function _bit_named!(b::_QMBits, P::Union{Nothing,Matrix{UInt64}},
+                             C::Union{Nothing,Matrix{UInt64}}, nw::Int, g::SWAP,
+                             ::Tuple{})
+    x1 = view(b.x, :, g.qudit1)
+    z1 = view(b.z, :, g.qudit1)
+    x2 = view(b.x, :, g.qudit2)
+    z2 = view(b.z, :, g.qudit2)
+    @inbounds @simd ivdep for w in 1:nw
+        t = x1[w]
+        x1[w] = x2[w]
+        x2[w] = t
+        t = z1[w]
+        z1[w] = z2[w]
+        z2[w] = t
+    end
+    return nothing
+end
+
+@inline _bit_named_duals!(::_BitStab, ::QuditMajor, ::Int, g, r) = nothing
+
+@inline function _bit_named_duals!(tab::_BitDestab, L::QuditMajor, nw::Int, g, r)
+    _bit_named!(_destab(tab, L), nothing, nothing, nw, g, r)
+    return nothing
+end
+
+# One named gate on a packed qudit-major tableau, for targets and residues
+# already checked (`apply!` in src/apply_named.jl). Not inlined, as
+# `_bit_apply!` is not.
+@noinline function _named_apply!(tab::_BitTableau, L::QuditMajor, g::_NamedClifford,
+                                 r::Tuple)
+    nw = _nwords(tab.m)
+    _bit_named!(_stab(tab, L), _bit_phase_planes(tab), _bit_cache(tab), nw, g, r)
+    _bit_named_duals!(tab, L, nw, g, r)
+    tab.iscanonical = false
+    return tab
+end
+
 function _gate_support!(tab, b::_QMBits, targets)
     lo, hi = extrema(targets)
     @inbounds for w in 1:_nwords(tab.m)
