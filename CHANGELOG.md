@@ -10,6 +10,35 @@ dependency bump — carries the `skip-changelog` label instead.
 
 ### Performance
 
+- `apply!` of a named gate (`Fourier`, `Phase`, `Multiplier`, `PauliGate`,
+  `SUM`, `CPhase`, `SWAP`) on a qudit-major tableau is faster for every prime
+  `d` and every element type, with unchanged results. Times per gate on a
+  scrambled pure `DestabilizerTableau` with phases, before → after (one core
+  of an Intel Core i7-13700, Julia 1.13.4):
+
+  | `d`, storage | `n` | `Fourier` | `Phase` | `SUM` | `CPhase` | `SWAP` |
+  |:-------------|----:|----------:|--------:|------:|---------:|-------:|
+  | 2, `Bits` | 64 | 15 → 7 ns | 14 → 7 ns | 30 → 11 ns | 28 → 12 ns | 29 → 11 ns |
+  | 2, `Bits` | 1024 | 28 → 12 ns | 24 → 13 ns | 66 → 17 ns | 67 → 19 ns | 65 → 20 ns |
+  | 2, `Bits` | 4096 | 73 → 40 ns | 72 → 41 ns | 185 → 76 ns | 187 → 76 ns | 185 → 92 ns |
+  | 3, `UInt8` | 1024 | 0.91 → 0.38 µs | 1.02 → 0.40 µs | 1.21 → 0.13 µs | 2.45 → 0.44 µs | 1.21 → 0.15 µs |
+  | 65521, `UInt16` | 1024 | 8.1 → 0.69 µs | 8.0 → 0.71 µs | 29.8 → 0.28 µs | 33.6 → 0.80 µs | 33.3 → 0.33 µs |
+  | 1000003, `Int` | 1024 | 9.4 → 2.0 µs | 8.8 → 2.1 µs | 32.0 → 1.4 µs | 32.6 → 2.5 µs | 32.6 → 1.6 µs |
+
+  `Multiplier` and `PauliGate` are faster as well, and so are the gates on a
+  `StabilizerTableau`, `Fourier` and `Phase` there by smaller factors (1.1 to
+  1.5 at `d = 2` and `d = 3` with `UInt8` entries). Generator-major tableaux,
+  stored `CliffordOperator`s and `eltype = Int` tableaux with
+  `4 (d-1)^2 > typemax(Int)` take the same time as before. One case can be
+  slower: with `eltype = Int` and `d > 65536`, `Multiplier` on 4096 qudits
+  took up to 1.9 times as long on a state whose generators are mostly zero at
+  the target, and 0.12 to 0.61 of the previous time on a dense one.
+- The first named gate on a qudit-major tableau with `UInt16` entries
+  (`257 ≤ d ≤ 65521`) no longer compiles in a new session; the seven gates
+  took about 70 ms there. With `eltype = Int` they compile on first use as
+  before, and the seven gates together now take about 2.4 s instead of 1.4 s
+  on a `StabilizerTableau` (3.6 s instead of 2.0 s on a
+  `DestabilizerTableau`).
 - On a packed qudit-major `StabilizerTableau` with 2048 active generators,
   `apply!` of a random six-qubit `CliffordOperator` is about 140× faster
   (Intel Core i7-13700, Julia 1.13.4).

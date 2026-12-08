@@ -51,21 +51,18 @@
     else
         _qm_pass_odd!(xc, zc, wp, wc, m, prep, T, M, s, phase !== nothing, cache !== nothing)
     end
-    # The deltas are reduced (`< p` and `< d`) and so are the stored values, so
-    # each sum is below twice the modulus and one subtract reduces it.
-    if phase !== nothing
-        p = prep.p
-        @inbounds @simd for j in 1:m
-            x = phase[j] + Int(wp[j])
-            phase[j] = x >= p ? x - p : x
-        end
-    end
-    if cache !== nothing
-        d = prep.d
-        @inbounds @simd for j in 1:m
-            x = cache[j] + Int(wc[j])
-            cache[j] = x >= d ? x - d : x
-        end
+    phase === nothing || _qm_add_deltas!(phase, wp, m, prep.p)
+    cache === nothing || _qm_add_deltas!(cache, wc, m, prep.d)
+    return nothing
+end
+
+# `v[j] = (v[j] + w[j]) mod p` for the first `m` entries. The deltas `w` are
+# reduced (`< p`) and so are the stored values, so each sum is below twice the
+# modulus and one subtract reduces it.
+@inline function _qm_add_deltas!(v::Vector{Int}, w::AbstractVector, m::Int, p::Int)
+    @inbounds @simd for j in 1:m
+        x = v[j] + Int(w[j])
+        v[j] = x >= p ? x - p : x
     end
     return nothing
 end

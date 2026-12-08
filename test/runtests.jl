@@ -33,6 +33,7 @@ const KERNEL_FILES_1 = [
 const KERNEL_FILES_2 = [
     "gate_kernel_stabilizer.jl",
     "bits.jl",
+    "named_gate_kernels.jl",
 ]
 const KERNEL_FILES_3 = [
     "support_bounds.jl",

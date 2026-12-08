@@ -268,6 +268,36 @@ end
 @inline _clifford_targets(g::SUM) = (g.control, g.target)
 @inline _clifford_targets(g::Union{CPhase,SWAP}) = (g.qudit1, g.qudit2)
 
+# The seven named gate types. `apply!` runs them through gate-specific kernels
+# on qudit-major storage (src/apply_named.jl), and through `_clifford_data` and
+# the generic kernel everywhere else.
+const _NamedClifford = Union{Fourier,Phase,Multiplier,PauliGate,SUM,CPhase,SWAP}
+
+# `a mod d`, without the division when `a` is already reduced.
+@inline _gate_residue(a::Int, d::Int) = (0 <= a < d) ? a : mod(a, d)
+
+# `_named_residues(g, d, inversemod)`: the parameters of `g` reduced mod `d`,
+# as a tuple. `_clifford_data` and the gate-specific kernels both take them
+# from here, so the two paths validate and normalize alike.
+#   Fourier, Phase, SWAP   ()
+#   Multiplier             (a, a^-1); throws for a ≡ 0
+#   PauliGate              (x, z)
+#   SUM, CPhase            (a,)
+@inline _named_residues(::Union{Fourier,Phase,SWAP}, ::Int, ::InverseMod) = ()
+
+@inline function _named_residues(g::Multiplier, d::Int, inversemod::InverseMod)
+    am = _gate_residue(g.a, d)
+    am == 0 && throw(ArgumentError(
+        "Multiplier coefficient must be invertible mod d; got $(g.a) ≡ 0 (mod $d)."))
+    return (am, inversemod(am, d))
+end
+
+@inline _named_residues(g::PauliGate, d::Int, ::InverseMod) =
+    (_gate_residue(g.x, d), _gate_residue(g.z, d))
+
+@inline _named_residues(g::Union{SUM,CPhase}, d::Int, ::InverseMod) =
+    (_gate_residue(g.a, d),)
+
 function _clifford_data end
 
 @inline function _clifford_data(g::Fourier, d::Int, ::InverseMod)
@@ -282,30 +312,26 @@ end
 end
 
 @inline function _clifford_data(g::Multiplier, d::Int, inversemod::InverseMod)
-    am = mod(g.a, d)
-    am == 0 && throw(ArgumentError(
-        "Multiplier coefficient must be invertible mod d; got $(g.a) ≡ 0 (mod $d)."))
-    ai = inversemod(am, d)
+    am, ai = _named_residues(g, d, inversemod)
     return (_clifford_targets(g), ((am, 0), (0, ai)), (0, 0))
 end
 
-@inline function _clifford_data(g::PauliGate, d::Int, ::InverseMod)
-    xm = mod(g.x, d)
-    zm = mod(g.z, d)
+@inline function _clifford_data(g::PauliGate, d::Int, inversemod::InverseMod)
+    xm, zm = _named_residues(g, d, inversemod)
     # Conjugation by X^x0 Z^z0 sends P(v) to ω^{z0·x - x0·z} P(v).
     a = d == 2 ? (mod(2 * zm, 4), mod(2 * xm, 4)) : (zm, mod(-xm, d))
     return (_clifford_targets(g), ((1, 0), (0, 1)), a)
 end
 
-@inline function _clifford_data(g::SUM, d::Int, ::InverseMod)
-    am = mod(g.a, d)
+@inline function _clifford_data(g::SUM, d::Int, inversemod::InverseMod)
+    am, = _named_residues(g, d, inversemod)
     na = mod(-am, d)
     F = ((1, am, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0, na, 1))
     return (_clifford_targets(g), F, (0, 0, 0, 0))
 end
 
-@inline function _clifford_data(g::CPhase, d::Int, ::InverseMod)
-    am = mod(g.a, d)
+@inline function _clifford_data(g::CPhase, d::Int, inversemod::InverseMod)
+    am, = _named_residues(g, d, inversemod)
     F = ((1, 0, 0, am), (0, 1, am, 0), (0, 0, 1, 0), (0, 0, 0, 1))
     return (_clifford_targets(g), F, (0, 0, 0, 0))
 end
