@@ -282,6 +282,18 @@ packed tableau allocates about its final size.
   qudit-major even more than for `UInt8`, but [`dephase!`](@ref),
   [`traceout!`](@ref) and [`reset!`](@ref) are 1.4–4.2 times slower
   qudit-major.
+- Random-outcome measurements on a highly entangled packed tableau are faster
+  generator-major. Measuring every qubit of a scrambled state, whose
+  half-chain entropy is about `n/2`, is 1.1–1.5 times faster generator-major
+  on a [`DestabilizerTableau`](@ref) and 1.8–2.2 times on a
+  [`StabilizerTableau`](@ref) (`n = 256`, `1024` and `4096`). Each such
+  measurement adds one generator that covers most qubits into about half of
+  the others, which is a run of contiguous words generator-major. On a
+  weakly entangled state (20 brickwork layers on a product state) the same
+  measurements are 1.5–2.4 times faster qudit-major (`n = 1024` and `4096`).
+  With unpacked entries at `d = 3` and `31`, qudit-major is the faster layout
+  on the scrambled state too (0.64–0.98 times the generator-major time at
+  `n = 256` and `1024`).
 
 `benchmark/storage/README.md` describes the benchmark that compares the
 storage types and layouts on a given machine.
@@ -346,8 +358,10 @@ Intel Core i7-13700, one core):
 
 Keep the default qudit-major layout unless a phase of the computation is
 dominated by operations that are faster generator-major, and switch at the
-phase boundaries. For example, run the gates and measurements qudit-major,
-switch, and trace out sites generator-major:
+phase boundaries. For qubits, a phase of many measurements on a highly
+entangled state is such a case (see [Packed qubit storage](@ref)). For
+example, run the gates and measurements qudit-major, switch, and trace out
+sites generator-major:
 
 ```jldoctest layout
 julia> tab = DestabilizerTableau(3, 6; state = :ghz);
