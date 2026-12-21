@@ -146,7 +146,12 @@ false
 ```
 
 [`reset!`](@ref)`(tab; state, basis)` puts an existing tableau into a preset
-state, keeping its `d`, `n`, `storephase` and inversion strategy. The per-site
+state, keeping its `d`, `n`, `storephase` and inversion strategy. It checks
+the state and the basis completely before writing anything, so a rejected
+request leaves the tableau as it was. For a basis vector, use one-based
+indices and one symbol per qudit. A view or other vector wrapper is copied
+before the reset so that its entries stay the same throughout the call.
+The per-site
 form, `reset!(tab, sites)`, is a channel and is described in
 [Forgetting outcomes, discarding and resetting](@ref).
 

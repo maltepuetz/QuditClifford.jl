@@ -69,6 +69,7 @@ end
 
                 # reset! should not allocate (after warm-up)
                 @test init_reset_allocs(tab_reset; state=:mixed) == 0
+                @test init_reset_allocs(tab_reset; state=:product, basis=:Y) == 0
                 basis_vec = [:Z, :X]
                 @test init_reset_allocs(tab_reset; state=:product, basis=basis_vec) == 0
                 @test init_reset_allocs(tab_reset, :ghz) == 0
@@ -198,6 +199,9 @@ end
         :unknown,
         nothing,
         true,
+    )
+    @test_throws ArgumentError QuditClifford._preset_tableau!(
+        block, zeros(Int, 1), 2, 1, :product, 1, true,
     )
 end
 
@@ -611,5 +615,136 @@ Base.getindex(o::init_ZeroBased, i::Int, j::Int) = o.A[i + 1, j + 1]
             inp in (init_ZeroBased(S), init_ZeroBased(permutedims(S)))
             @test_throws ArgumentError TT(d, inp; eltype = E, layout)
         end
+    end
+end
+
+# A symbol vector indexed from 0, for the preset `basis` validation.
+struct init_ZeroBasedBasis <: AbstractVector{Symbol}
+    v::Vector{Symbol}
+end
+Base.size(o::init_ZeroBasedBasis) = size(o.v)
+Base.axes(o::init_ZeroBasedBasis) = (0:(length(o.v) - 1),)
+Base.getindex(o::init_ZeroBasedBasis, i::Int) = o.v[i + 1]
+
+struct init_WideLengthBasis <: AbstractVector{Symbol}
+    v::Vector{Symbol}
+end
+Base.size(o::init_WideLengthBasis) = size(o.v)
+Base.length(o::init_WideLengthBasis) = Int128(length(o.v))
+Base.getindex(o::init_WideLengthBasis, i::Int) = o.v[i]
+
+# Every field of a tableau as independent copies; the inversion strategy, never
+# mutated, by identity.
+init_snapshot(tab) = Tuple(f === :inversemod ? objectid(tab.inversemod) :
+                           deepcopy(getfield(tab, f)) for f in fieldnames(typeof(tab)))
+
+# A rejected product basis must leave the whole tableau as it was: the preset
+# writer clears the blocks and fills them site by site, so a basis that is
+# validated only while it is written leaves a partly overwritten state behind,
+# with stale m, support, pivots and duals. The next measurement then acts on a
+# corrupted state.
+@testset "A rejected preset basis leaves the tableau unchanged" begin
+    bad_bases = (
+        :invalid,                            # unknown scalar
+        [:X, :invalid],                      # bad last entry
+        [:X, :Z, :Y],                        # wrong length
+        [:X],                                # too short
+        (:X, :invalid),                      # bad tuple entry
+        (:X, 1),                             # non-symbol tuple entry
+        (:X, :Z, :Z),                        # tuple of the wrong length
+        Any[:X, :Z],                         # vector type the writer does not take
+        init_ZeroBasedBasis([:X, :Z]),       # offset axes
+        1,                                   # not a basis at all
+    )
+    for TT in (StabilizerTableau, DestabilizerTableau), d in (2, 3, 5, 7),
+        layout in (:generator, :qudit), start in (:mixed, :product, :ghz_canonical)
+
+        tab = start === :mixed ? TT(d, 2; state=:mixed, layout) :
+              start === :product ? TT(d, 2; state=:product, basis=:X, layout) :
+                                   TT(d, 2; state=:ghz, layout)
+        start === :ghz_canonical && canonicalize!(tab)
+        ref = copy(tab)
+        for bad in bad_bases
+            snap = init_snapshot(tab)
+            @test_throws ArgumentError reset!(tab; state=:product, basis=bad)
+            @test init_snapshot(tab) == snap
+            @test_throws ArgumentError TT(d, 2; state=:product, basis=bad, layout)
+        end
+        @test tab == ref
+        # With the same outcome, the next measurement must leave the same
+        # state as it does on the saved copy.
+        tz = measure!(tab, SinglePauli(2, 0, 1); outcome=0)
+        rz = measure!(ref, SinglePauli(2, 0, 1); outcome=0)
+        @test tz == rz
+        @test stabilizer_matrix(tab) == stabilizer_matrix(ref)
+        TT === DestabilizerTableau && @test destabilizer_matrix(tab) == destabilizer_matrix(ref)
+        @test isapprox(density_matrix(tab), density_matrix(ref); atol=1e-12)
+    end
+
+    # After the failed reset and a Z₂ measurement, site 1 stays maximally
+    # mixed and only Z₂ is stabilized.
+    for TT in (StabilizerTableau, DestabilizerTableau), layout in (:generator, :qudit)
+        t = TT(3, 2; state=:mixed, layout)
+        @test_throws ArgumentError reset!(t; state=:product, basis=[:X, :invalid])
+        @test t.m == 0
+        measure!(t, SinglePauli(2, 0, 1); outcome=0)
+        @test stabilizer_matrix(t)[:, 1] == [0, 0, 0, 1, 0]
+        ρ = density_matrix(t)
+        # Qudit 1 is the most significant digit of the basis index.
+        p1 = [sum(real(ρ[1 + 3a + b, 1 + 3a + b]) for b in 0:2) for a in 0:2]
+        @test isapprox(p1, fill(1 / 3, 3); atol=1e-12)
+    end
+
+    for TT in (StabilizerTableau, DestabilizerTableau), storephase in (true, false)
+        t = TT(2, 2; state=:Y, eltype=Int, storephase)
+        snap = init_snapshot(t)
+        for (state, basis) in ((:prod, [:X, :invalid]), (:product_state, (:X, 2)),
+                               (:X, :Y), (:X, [:X, :X]), (:mixed, :X), (:ghz, :X),
+                               (:unknown, :Z), (:product, init_WideLengthBasis([:X])))
+            @test_throws ArgumentError reset!(t; state, basis)
+            @test init_snapshot(t) == snap
+        end
+        reset!(t; state=:product, basis=init_WideLengthBasis([:X, :Z]))
+        @test t == TT(2, 2; state=:product, basis=(:X, :Z), eltype=Int, storephase)
+    end
+
+    # Valid bases still work, through every accepted container, and reuse the
+    # tableau's storage.
+    for TT in (StabilizerTableau, DestabilizerTableau), layout in (:generator, :qudit)
+        t = TT(2, 3; state=:mixed, layout)
+        sx, sz, phase = t.stab_x, t.stab_z, t.phase
+        duals = TT === DestabilizerTableau ? (t.destab_x, t.destab_z) : nothing
+        for basis in (:y, [:x, :Y, :z], (:X, :y, :Z), view([:Z, :X, :Y, :Z], 2:4))
+            reset!(t; state=:product, basis)
+            @test t == TT(2, 3; state=:product, basis, layout)
+            @test t.stab_x === sx && t.stab_z === sz && t.phase === phase
+            if TT === DestabilizerTableau
+                @test (t.destab_x, t.destab_z) === duals
+            end
+        end
+    end
+end
+
+@testset "Product basis validation reuses vectors and snapshots views" begin
+    basis = [:x, :Y, :z]
+    @test QuditClifford._checked_product_basis(basis, 3) === basis
+    @test basis == [:x, :Y, :z]
+
+    snapshot = QuditClifford._checked_product_basis(view(basis, :), 3)
+    basis[2] = :Z
+    @test snapshot == [:X, :Y, :Z]
+end
+
+@testset "A product reset uses the same basis for stabilizers and duals" begin
+    for d in (2, 3), layout in (:generator, :qudit), other in (:Z, :invalid)
+        t = DestabilizerTableau(d, 2; state=:ghz, layout)
+        # The indices change from [1, 1] to [1, 2] during reset, before
+        # the dual builder reads the basis.
+        basis = view([:X, other], t.support_lo)
+        @test basis == [:X, :X]
+        ref = DestabilizerTableau(d, 2; state=:product, basis=copy(basis), layout)
+        reset!(t; state=:product, basis)
+        @test stabilizer_matrix(t) == stabilizer_matrix(ref)
+        @test destabilizer_matrix(t) == destabilizer_matrix(ref)
     end
 end
