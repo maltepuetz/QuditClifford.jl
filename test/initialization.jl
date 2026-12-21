@@ -200,6 +200,9 @@ end
         nothing,
         true,
     )
+    @test_throws ArgumentError QuditClifford._preset_tableau!(
+        block, zeros(Int, 1), 2, 1, :product, 1, true,
+    )
 end
 
 @testset "Narrow and unsigned inverse tables behave as Int tables" begin
@@ -720,6 +723,16 @@ init_snapshot(tab) = Tuple(f === :inversemod ? objectid(tab.inversemod) :
             end
         end
     end
+end
+
+@testset "Product basis validation reuses vectors and snapshots views" begin
+    basis = [:x, :Y, :z]
+    @test QuditClifford._checked_product_basis(basis, 3) === basis
+    @test basis == [:x, :Y, :z]
+
+    snapshot = QuditClifford._checked_product_basis(view(basis, :), 3)
+    basis[2] = :Z
+    @test snapshot == [:X, :Y, :Z]
 end
 
 @testset "A product reset uses the same basis for stabilizers and duals" begin
