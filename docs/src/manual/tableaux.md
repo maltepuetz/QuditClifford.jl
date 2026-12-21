@@ -146,7 +146,9 @@ false
 ```
 
 [`reset!`](@ref)`(tab; state, basis)` puts an existing tableau into a preset
-state, keeping its `d`, `n`, `storephase` and inversion strategy. The per-site
+state, keeping its `d`, `n`, `storephase` and inversion strategy. It checks
+the state and the basis completely before writing anything, so a rejected
+request leaves the tableau as it was. The per-site
 form, `reset!(tab, sites)`, is a channel and is described in
 [Forgetting outcomes, discarding and resetting](@ref).
 

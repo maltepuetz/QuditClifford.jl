@@ -244,6 +244,12 @@ Reset an existing destabilizer or stabilizer tableau in-place to a preset state.
 - `state::Symbol=:mixed`: Preset state (`:mixed`, `:product`, `:ghz`). Aliases `:X/:Y/:Z` map to `:product` in that basis.
 - `basis=:Z`: Basis for product states (`:X`, `:Y`, `:Z`, or a per-qudit vector/tuple of Symbols).
 
+# Throws
+`ArgumentError` for an unknown `state`, a conflicting `basis` or an invalid
+product basis. A product basis must be a known symbol, a one-based
+`AbstractVector{<:Symbol}` or a tuple. A vector or tuple must contain one
+known symbol per qudit. After the error `tab` holds its previous state.
+
 # Examples
 ```jldoctest
 julia> tab = DestabilizerTableau(2, 3; state = :mixed);
@@ -414,7 +420,7 @@ end
         end
         return :mixed, nothing
     elseif state === :product || state === :prod || state === :product_state
-        return :product, basis
+        return :product, _checked_product_basis(basis, n)
     elseif state === :ghz
         if !_basis_is_default(basis)
             throw(ArgumentError("basis is only used for state=:product."))
@@ -424,6 +430,40 @@ end
 
     throw(ArgumentError("Unknown state: $state. Use :mixed, :product, or :ghz."))
 end
+
+# The product `basis` for `n` sites, checked completely before anything is
+# written. The preset writers clear the blocks and then fill them site by site,
+# so a basis rejected only while it is written would leave `reset!` with a
+# partly overwritten state and stale `m`, support, pivots and duals. Accepted
+# are exactly the containers the writers (`_fill_product_state!`) and the dual
+# builder (`_preset_basis_at`) take: a Symbol, returned canonical; a
+# one-based `AbstractVector{<:Symbol}` or a `Tuple` of Symbols, of length `n`,
+# returned as given.
+_checked_product_basis(basis::Symbol, ::Int) = _canonical_basis_symbol(basis)
+
+function _checked_product_basis(basis::AbstractVector{<:Symbol}, n::Int)
+    Base.require_one_based_indexing(basis)
+    _check_product_basis_length(length(basis), n)
+    for s in basis
+        _canonical_basis_symbol(s)
+    end
+    return basis
+end
+
+function _checked_product_basis(basis::Tuple, n::Int)
+    _check_product_basis_length(length(basis), n)
+    for s in basis
+        s isa Symbol || throw(ArgumentError("basis tuple entries must be Symbols."))
+        _canonical_basis_symbol(s)
+    end
+    return basis
+end
+
+_checked_product_basis(::Any, ::Int) =
+    throw(ArgumentError("basis must be a Symbol or a vector/tuple of Symbols."))
+
+_check_product_basis_length(len::Int, n::Int) =
+    len == n || throw(ArgumentError("basis must have length n=$n, got length $len."))
 
 function _preset_tableau!(b, phase::AbstractVector{Int}, d::Int, n::Int, state::Symbol, basis_spec, storephase::Bool)
     _zero!(b)
