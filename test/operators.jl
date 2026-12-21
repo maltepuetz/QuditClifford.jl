@@ -39,6 +39,12 @@ Base.size(v::OffsetPauliInput) = (v.len,)
 Base.axes(v::OffsetPauliInput) = (0:(v.len - 1),)
 Base.getindex(::OffsetPauliInput, ::Int) = error("read before checking Pauli axes")
 
+# Only a non-vector exercises the fallback that converts the exponents.
+struct ConvertiblePauliInput
+    xz::Vector{Int}
+end
+Base.convert(::Type{Vector{Int}}, v::ConvertiblePauliInput) = copy(v.xz)
+
 # A view of the exponent prefix can itself be a Vector{Int}.
 struct SplitPauliInput <: AbstractVector{Int}
     xz::Vector{Int}
@@ -62,6 +68,10 @@ Base.view(v::SplitPauliInput, r::UnitRange{Int}) =
     @test GeneralPauli([1.0, 0.0], 0).xz == [1, 0]
     @test_throws InexactError GeneralPauli([1.5, 0.0], 0)
     @test_throws ArgumentError GeneralPauli([1.0], 0)
+    converted = GeneralPauli(ConvertiblePauliInput([1, 0]), Int8(-2))
+    @test converted.xz == [1, 0]
+    @test converted.phase === -2
+    @test_throws ArgumentError GeneralPauli(ConvertiblePauliInput([1, 0, 3]), 0)
     @test GeneralPauli(1, 3, UInt8[5, 0]).xz == [5, 0]
     @test isempty(GeneralPauli(0, 3, Int[]).xz)
     @test GeneralPauli(0, 3, [7]).phase == 7
