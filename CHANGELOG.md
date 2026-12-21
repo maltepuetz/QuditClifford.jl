@@ -8,6 +8,16 @@ dependency bump — carries the `skip-changelog` label instead.
 
 ## Unreleased
 
+### Fixed
+
+- `QuditClifford.PrecomputedInvMod(table)` checks the supplied inverses
+  modulo `d = length(table) + 1` and stores them in `1:d-1`. Unreduced
+  values could corrupt a generator or lead to an out-of-bounds read.
+  For instance, using `-1` for the inverse of 4 modulo 5 now gives the
+  same result as using 4. Empty tables, composite dimensions and incorrect
+  inverses now raise `ArgumentError`. Custom `InverseMod` strategies must
+  return reduced inverses.
+
 ### Performance
 
 - `apply!` of a named gate (`Fourier`, `Phase`, `Multiplier`, `PauliGate`,
