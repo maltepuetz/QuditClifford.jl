@@ -230,7 +230,7 @@ chan_allocs_dephase(t, op) = @allocated dephase!(t, op)
                 before = copy(tab)
                 for op in (SinglePauli(3, 1, 0), SinglePauli(0, 1, 0),
                            DoublePauli(1, 1, 0, 3, 0, 1), DoublePauli(1, 1, 0, 1, 0, 1),
-                           GeneralPauli([1, 0, 0], 0), Int[1, 0, 0])
+                           GeneralPauli([1, 0], 0), Int[1, 0, 0])
                     @test_throws ArgumentError dephase!(tab, op)
                     @test stabilizer_matrix(tab) == stabilizer_matrix(before) && tab.m == before.m
                 end

@@ -718,7 +718,8 @@ end
     @test op.phase == 0
 
     @test_throws ArgumentError conjugate(Fourier(1), GeneralPauli([1, 0, 0, 0], 0))
-    @test_throws ArgumentError conjugate(Fourier(1), GeneralPauli([1, 0, 0], 0); d = d)
+    pop!(op.xz)
+    @test_throws ArgumentError conjugate(Fourier(1), op; d = d)
     @test_throws ArgumentError conjugate(Fourier(5), GeneralPauli([1, 0, 0, 0], 0); d = d)
     @test_throws ArgumentError conjugate(Fourier(1), SinglePauli(4, 1, 0), 2; d = d)
     @test_throws ArgumentError conjugate(Fourier(1), DoublePauli(1, 1, 0, 1, 0, 1), 2; d = d)

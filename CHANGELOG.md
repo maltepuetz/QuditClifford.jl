@@ -8,6 +8,12 @@ dependency bump — carries the `skip-changelog` label instead.
 
 ## Unreleased
 
+### Fixed
+
+- `GeneralPauli` rejects odd-length XZ data, offset indices and register sizes
+  for which the vector length would overflow. Pass a one-based vector of
+  `2n` exponents or use `GeneralPauli(n, d, v)` for a trailing phase.
+
 ### Performance
 
 - `apply!` of a named gate (`Fourier`, `Phase`, `Multiplier`, `PauliGate`,

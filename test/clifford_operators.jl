@@ -545,7 +545,9 @@ end
     snap = operator_snapshot(U)
     conjugate(U, GeneralPauli([1, 1, 0, 1], 2))
     @test operator_snapshot(U) == snap
-    for f in (() -> conjugate(U, GeneralPauli([1, 0, 0], 0)),
+    resized = GeneralPauli([1, 0, 0, 0], 0)
+    pop!(resized.xz)
+    for f in (() -> conjugate(U, resized),
               () -> conjugate(U, op, 1),
               () -> conjugate(U, SinglePauli(0, 0, 0), 2),
               () -> conjugate(U, DoublePauli(1, 0, 0, 1, 0, 0), 2),
