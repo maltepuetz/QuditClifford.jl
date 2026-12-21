@@ -83,9 +83,11 @@ julia> QuditClifford.PrecomputedInvMod([1, 1])
 ERROR: ArgumentError: Inverse table entry 2 is 1, which is not the inverse of 2 modulo d = 3. Build it as PrecomputedInvMod(d).
 ```
 
-A custom subtype of `QuditClifford.InverseMod` must return the reduced
-inverse as an `Int` in `1:d-1` and remain unchanged between calls. The gate
-and measurement kernels use the value without reducing it again.
+For a custom subtype of `QuditClifford.InverseMod`, implement the call
+`(strategy::MyInv)(x::Int, d::Int)` for `0 < x < d`. It must return the
+reduced inverse as an `Int` in `1:d-1` and leave the strategy unchanged.
+The tableau constructor assumes a custom strategy meets this contract.
+Some gate kernels use the value without reducing it again.
 
 ### Tasks and threads
 
