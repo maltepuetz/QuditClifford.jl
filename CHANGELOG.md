@@ -10,8 +10,9 @@ dependency bump — carries the `skip-changelog` label instead.
 
 ### Fixed
 
-- `GeneralPauli` rejects odd-length XZ data, offset indices and register sizes
-  for which the vector length would overflow. Pass a one-based vector of
+- `GeneralPauli` now rejects odd-length XZ data at construction, including
+  borrowed `Vector{Int}` inputs. It also rejects offset indices and register
+  sizes for which the vector length would overflow. Pass a one-based vector of
   `2n` exponents or use `GeneralPauli(n, d, v)` for a trailing phase.
 
 ### Performance

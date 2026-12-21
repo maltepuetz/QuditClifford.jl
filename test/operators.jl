@@ -39,6 +39,16 @@ Base.size(v::OffsetPauliInput) = (v.len,)
 Base.axes(v::OffsetPauliInput) = (0:(v.len - 1),)
 Base.getindex(::OffsetPauliInput, ::Int) = error("read before checking Pauli axes")
 
+# A view of the exponent prefix can itself be a Vector{Int}.
+struct SplitPauliInput <: AbstractVector{Int}
+    xz::Vector{Int}
+    phase::Int
+end
+Base.size(v::SplitPauliInput) = (length(v.xz) + 1,)
+Base.getindex(v::SplitPauliInput, i::Int) = i == length(v) ? v.phase : v.xz[i]
+Base.view(v::SplitPauliInput, r::UnitRange{Int}) =
+    r == eachindex(v.xz) ? v.xz : view(v, collect(r))
+
 @testset "General Pauli construction" begin
     # Vector{Int} inputs are retained without a copy, while other integer
     # vector representations are normalized to the package's dense format.
@@ -49,6 +59,9 @@ Base.getindex(::OffsetPauliInput, ::Int) = error("read before checking Pauli axe
     @test GeneralPauli(2, 3, xz).xz === xz
     @test GeneralPauli(xz, Int8(2)).xz === xz
     @test GeneralPauli(UInt8[5, 0], Int8(-2)).phase == -2
+    @test GeneralPauli([1.0, 0.0], 0).xz == [1, 0]
+    @test_throws InexactError GeneralPauli([1.5, 0.0], 0)
+    @test_throws ArgumentError GeneralPauli([1.0], 0)
     @test GeneralPauli(1, 3, UInt8[5, 0]).xz == [5, 0]
     @test isempty(GeneralPauli(0, 3, Int[]).xz)
     @test GeneralPauli(0, 3, [7]).phase == 7
@@ -56,6 +69,11 @@ Base.getindex(::OffsetPauliInput, ::Int) = error("read before checking Pauli axe
     raw = [1, 0, 5]
     phased = GeneralPauli(1, 3, raw)
     fill!(raw, 0)
+    @test phased.xz == [1, 0] && phased.phase == 5
+
+    split = SplitPauliInput([1, 0], 5)
+    phased = GeneralPauli(1, 3, split)
+    fill!(split.xz, 0)
     @test phased.xz == [1, 0] && phased.phase == 5
 
     xz_backing = Int[1, 0, -1, 2]
@@ -84,6 +102,9 @@ Base.getindex(::OffsetPauliInput, ::Int) = error("read before checking Pauli axe
     for n in (-1, typemin(Int), typemax(Int) ÷ 2 + 1)
         @test_throws ArgumentError GeneralPauli(n, 3, Int[])
     end
+    @test_throws ArgumentError GeneralPauli(typemin(Int) + 1, 3, [1, 0])
+    # A length mismatch alone would also raise ArgumentError after overflow.
+    @test_throws "2n + 1 must fit in Int" GeneralPauli(typemax(Int) ÷ 2 + 1, 3, Int[])
     @test_throws ArgumentError GeneralPauli(OffsetPauliInput(2), 0)
     @test_throws ArgumentError GeneralPauli(OffsetPauliInput(2), Int8(0))
     for v in (OffsetPauliInput(2), OffsetPauliInput(3))
@@ -96,11 +117,17 @@ Base.getindex(::OffsetPauliInput, ::Int) = error("read before checking Pauli axe
     end
 
     # The caller can still resize a borrowed vector after construction.
-    tab = StabilizerTableau(3, 2; state=:Z)
-    pop!(xz)
-    @test_throws ArgumentError repr(op)
-    for f in (expect_int!, expect!, measure!, dephase!)
-        @test_throws ArgumentError f(tab, op)
+    for len in (3, 2)
+        resize!(xz, len)
+        if isodd(len)
+            @test repr(op) == "GeneralPauli(<invalid xz length 3>)"
+        end
+        for TT in (StabilizerTableau, DestabilizerTableau), d in (2, 3)
+            tab = TT(d, 2; state=:Z)
+            for f in (expect_int!, expect!, measure!, dephase!)
+                @test_throws ArgumentError f(tab, op)
+            end
+        end
     end
 end
 

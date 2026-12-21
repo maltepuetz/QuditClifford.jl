@@ -276,7 +276,7 @@ function Base.show(io::IO, op::_BuiltinFewQuditPauli)
 end
 
 """
-    GeneralPauli(xz::AbstractVector{<:Integer}, phase::Int)
+    GeneralPauli(xz::AbstractVector{<:Integer}, phase)
     GeneralPauli(n::Int, d::Int, op::AbstractVector{<:Integer})
 
 General Pauli operator backed by a dense `xz` vector of length `2n` and a phase exponent.
@@ -287,7 +287,7 @@ otherwise. Both vector arguments must use one-based indexing.
 # Arguments
 - `xz`: the `2n` X and Z exponents. Exponents are reduced mod `d` only when a
   tableau consumes the operator, as for the sparse Pauli types.
-- `phase::Int`: the phase exponent.
+- `phase`: the phase exponent, converted to `Int`.
 - `n::Int`: the number of qudits, for the second form.
 - `d::Int`: not used; the dimension comes from the tableau that consumes the
   operator.
@@ -299,6 +299,10 @@ otherwise. Both vector arguments must use one-based indexing.
 copied, by `GeneralPauli(xz, phase)` and by `GeneralPauli(n, d, op)` when
 `length(op) == 2n`: later changes to the caller's vector change the operator.
 Every other input, including a `Vector{Int}` of length `2n + 1`, is copied.
+
+# Throws
+`ArgumentError` for offset axes, an invalid vector length or a register size
+outside `0:typemax(Int) ÷ 2`.
 """
 mutable struct GeneralPauli <: AbstractPauli
     xz::Vector{Int}
@@ -323,12 +327,19 @@ GeneralPauli(xz, phase) = GeneralPauli(convert(Vector{Int}, xz), phase)
     len == 2n && return GeneralPauli(op, 0)
     len == 2n + 1 || throw(ArgumentError("Operator must have length 2n or 2n+1."))
     Base.require_one_based_indexing(op)
-    return GeneralPauli(view(op, 1:2n), Int(op[2n + 1]))
+    # A custom view of the prefix can be a caller-owned Vector{Int}, which
+    # the two-argument constructor would borrow. Always own the prefix here.
+    phase = Int(op[2n + 1])
+    xz = Vector{Int}(undef, 2n)
+    copyto!(xz, 1, op, 1, 2n)
+    return GeneralPauli(xz, phase)
 end
 
 function Base.show(io::IO, op::GeneralPauli)
-    n = length(op.xz) ÷ 2
-    _check_pauli_support(op, n)  # A borrowed vector may have been resized.
+    # A resized, invalid operator must still be printable in diagnostics.
+    len = length(op.xz)
+    isodd(len) && return print(io, "GeneralPauli(<invalid xz length ", len, ">)")
+    n = len ÷ 2
     return _show_pauli(
         io,
         Base.OneTo(n),
