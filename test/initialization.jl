@@ -369,6 +369,92 @@ end
     @test is_pure(tab; verify=true)
 end
 
+# A custom inverse table is stored reduced and verified on construction. The
+# gate kernels use its entries without reducing them first, so a congruent
+# representative outside 0:d-1 used to narrow or wrap in machine arithmetic
+# (2^30 ≡ 4 is the inverse of 4 mod 5, and 2^30 * 4 = 2^32), and a wrong
+# inverse silently changed the state.
+@testset "Custom inverse tables are reduced and verified" begin
+    IM = QuditClifford.PrecomputedInvMod
+    # Congruent representatives of the inverse of 4 mod 5 are all stored as 4.
+    for y in (4, 9, -1, 1 << 30), T in (Int, Int64, Int128)
+        p = IM(T[1, 3, 2, y])
+        @test p.lookuptable == [1, 3, 2, 4]
+        @test p.lookuptable isa Vector{Int}
+        @test p(4, 5) === 4
+    end
+    @test IM(UInt8[1, 3, 2, 9]).lookuptable == [1, 3, 2, 4]
+    @test IM([1]).lookuptable == [1]                       # d = 2
+    @test IM([3]).lookuptable == [1]
+    @test_throws ArgumentError IM([2])
+    @test IM([1, 2]).lookuptable == IM(3).lookuptable
+    @test IM(IM(7).lookuptable .+ 7).lookuptable == IM(7).lookuptable
+
+    # At d = 3 these products overflow Int on both 32- and 64-bit hosts.
+    # A wrapping check would reject the first two and accept the third.
+    @test IM([1, typemax(Int) - 2]).lookuptable == [1, 2]
+    @test IM([1, typemin(Int) + 1]).lookuptable == [1, 2]
+    @test_throws ArgumentError IM([1, typemax(Int)])
+
+    # The caller's table is copied, never written.
+    tbl = [1, 3, 2, 9]
+    p = IM(tbl)
+    @test tbl == [1, 3, 2, 9]
+    @test p.lookuptable !== tbl
+
+    # Two Multiplier(1, 4) gates cancel at d = 5, since 4^2 ≡ 1, with every
+    # representative, on both tableau types, layouts and storage types.
+    function inv_cycle(TT, inv, E, layout)
+        t = TT(5, 1; state=:Z, eltype=E, inversemod=inv, layout)
+        apply!(t, PauliGate(1, 1, 0))
+        ref = copy(t)
+        for _ in 1:2
+            apply!(t, Multiplier(1, 4))
+        end
+        return t, ref
+    end
+    @testset "Multiplier^2 = I, $(nameof(TT)), $E, $layout, y = $y" for
+            TT in (StabilizerTableau, DestabilizerTableau), E in (UInt8, Int),
+            layout in (:generator, :qudit), y in (4, 9, -1, 1 << 30)
+
+        t, ref = inv_cycle(TT, IM([1, 3, 2, y]), E, layout)
+        @test stabilizer_matrix(t) == stabilizer_matrix(ref) == reshape([0, 1, 4], 3, 1)
+        @test expect_int!(t, SinglePauli(1, 0, 1)) == 1
+        if TT === DestabilizerTableau
+            @test destabilizer_matrix(t) == destabilizer_matrix(ref)
+            D, S = destabilizer_matrix(t), stabilizer_matrix(t)
+            @test mod(D[1, 1] * S[2, 1] - D[2, 1] * S[1, 1], 5) == 1
+        end
+    end
+    # At d = 3 a single Multiplier(1, 2) scales Z by the inverse 2; the
+    # Int kernel on a 64-bit host used to narrow 2^32 + 1 to 1 in its UInt32 lane.
+    big2 = Int === Int64 ? (1 << 32) + 1 : 2 + 3 * (typemax(Int) ÷ 3 - 1)
+    @testset "Multiplier(1, 2) at d = 3, $(nameof(TT)), $E, $layout" for
+            TT in (StabilizerTableau, DestabilizerTableau), E in (UInt8, Int),
+            layout in (:generator, :qudit)
+
+        t = TT(3, 1; state=:Z, eltype=E, inversemod=IM([1, big2]), layout)
+        apply!(t, Multiplier(1, 2))
+        @test stabilizer_matrix(t)[1:2, 1] == [0, 2]
+    end
+
+    # Malformed tables fail at construction and name the first bad index.
+    @test_throws ArgumentError IM(Int[])                   # no dimension
+    @test_throws ArgumentError IM([1, 2, 3])               # d = 4 is not prime
+    for (tbl, idx) in (([1, 1], 2), ([1, 0], 2), ([0, 2], 1), ([1, 3, 2, 3], 4),
+                       ([1, 3, 3, 4], 3), ([1, 1, 3, 4], 2),
+                       ([1, 3 + 5, 2, (1 << 30) + 1], 4))
+        err = try; IM(tbl); nothing catch e; e end
+        @test err isa ArgumentError
+        @test occursin("entry $idx ", err.msg)
+    end
+    # Conversion errors for values outside Int are kept.
+    @test_throws InexactError IM([big(1), big(2)^70])
+    @test_throws ArgumentError IM([1.0, 2.0])
+    # A valid table built for another dimension is still rejected on attachment.
+    @test_throws ArgumentError StabilizerTableau(5, 2; inversemod=IM([1, 2]))
+end
+
 @testset "Tableau metadata and display" begin
     mixed = StabilizerTableau(2, 2; state=:mixed)
     @test QuditClifford.ngens(mixed) == 0

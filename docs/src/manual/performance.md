@@ -66,6 +66,29 @@ measures run on bits at `d = 2` and on that type otherwise (see
 integer type is converted on construction; one whose element type is not an
 `Integer` is rejected there.
 
+You can supply a table directly with `QuditClifford.PrecomputedInvMod(table)`.
+Its length determines the prime dimension `d = length(table) + 1`. Each
+`table[x]` must fit in an `Int` and be congruent to the inverse of `x` modulo
+`d`. The constructor copies the table, checks it once and stores the inverses
+in `1:d-1`. An empty table or a composite dimension raises `ArgumentError`.
+For an incorrect inverse, the error identifies the first bad entry.
+
+```jldoctest
+julia> inverses = QuditClifford.PrecomputedInvMod([1, 3, 2, -1]);  # d = 5
+
+julia> inverses(4, 5)
+4
+
+julia> QuditClifford.PrecomputedInvMod([1, 1])
+ERROR: ArgumentError: Inverse table entry 2 is 1, which is not the inverse of 2 modulo d = 3. Build it as PrecomputedInvMod(d).
+```
+
+For a custom subtype of `QuditClifford.InverseMod`, implement the call
+`(strategy::MyInv)(x::Int, d::Int)` for `0 < x < d`. It must return the
+reduced inverse as an `Int` in `1:d-1` and leave the strategy unchanged.
+The tableau constructor assumes a custom strategy meets this contract.
+Some gate kernels use the value without reducing it again.
+
 ### Tasks and threads
 
 Every tableau and every stored operator carries preallocated workspaces, and
