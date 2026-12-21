@@ -31,6 +31,30 @@ end
     @test repr(MIME"text/plain"(), GeneralPauli([1, 0, 0, 1], 0)) == "X₁ Z₂"
 end
 
+# Invalid axes must be rejected before either exponents or a phase are read.
+struct OffsetPauliInput <: AbstractVector{Int}
+    len::Int
+end
+Base.size(v::OffsetPauliInput) = (v.len,)
+Base.axes(v::OffsetPauliInput) = (0:(v.len - 1),)
+Base.getindex(::OffsetPauliInput, ::Int) = error("read before checking Pauli axes")
+
+# Only a non-vector exercises the fallback that converts the exponents.
+struct ConvertiblePauliInput
+    xz::Vector{Int}
+end
+Base.convert(::Type{Vector{Int}}, v::ConvertiblePauliInput) = copy(v.xz)
+
+# A view of the exponent prefix can itself be a Vector{Int}.
+struct SplitPauliInput <: AbstractVector{Int}
+    xz::Vector{Int}
+    phase::Int
+end
+Base.size(v::SplitPauliInput) = (length(v.xz) + 1,)
+Base.getindex(v::SplitPauliInput, i::Int) = i == length(v) ? v.phase : v.xz[i]
+Base.view(v::SplitPauliInput, r::UnitRange{Int}) =
+    r == eachindex(v.xz) ? v.xz : view(v, collect(r))
+
 @testset "General Pauli construction" begin
     # Vector{Int} inputs are retained without a copy, while other integer
     # vector representations are normalized to the package's dense format.
@@ -38,6 +62,29 @@ end
     op = GeneralPauli(xz, 3)
     @test op.xz === xz
     @test op.phase == 3
+    @test GeneralPauli(2, 3, xz).xz === xz
+    @test GeneralPauli(xz, Int8(2)).xz === xz
+    @test GeneralPauli(UInt8[5, 0], Int8(-2)).phase == -2
+    @test GeneralPauli([1.0, 0.0], 0).xz == [1, 0]
+    @test_throws InexactError GeneralPauli([1.5, 0.0], 0)
+    @test_throws ArgumentError GeneralPauli([1.0], 0)
+    converted = GeneralPauli(ConvertiblePauliInput([1, 0]), Int8(-2))
+    @test converted.xz == [1, 0]
+    @test converted.phase === -2
+    @test_throws ArgumentError GeneralPauli(ConvertiblePauliInput([1, 0, 3]), 0)
+    @test GeneralPauli(1, 3, UInt8[5, 0]).xz == [5, 0]
+    @test isempty(GeneralPauli(0, 3, Int[]).xz)
+    @test GeneralPauli(0, 3, [7]).phase == 7
+
+    raw = [1, 0, 5]
+    phased = GeneralPauli(1, 3, raw)
+    fill!(raw, 0)
+    @test phased.xz == [1, 0] && phased.phase == 5
+
+    split = SplitPauliInput([1, 0], 5)
+    phased = GeneralPauli(1, 3, split)
+    fill!(split.xz, 0)
+    @test phased.xz == [1, 0] && phased.phase == 5
 
     xz_backing = Int[1, 0, -1, 2]
     xz_view = view(xz_backing, :)
@@ -59,7 +106,39 @@ end
     @test without_phase.phase == 0
 
     @test_throws ArgumentError GeneralPauli(view(Int[1, 2, 3], :), 0)
+    @test_throws ArgumentError GeneralPauli([1, 0, 2], 0)
+    @test_throws ArgumentError GeneralPauli(UInt8[1], Int8(0))
     @test_throws ArgumentError GeneralPauli(2, 3, Int[1, 2, 3])
+    for n in (-1, typemin(Int), typemax(Int) ÷ 2 + 1)
+        @test_throws ArgumentError GeneralPauli(n, 3, Int[])
+    end
+    @test_throws ArgumentError GeneralPauli(typemin(Int) + 1, 3, [1, 0])
+    # A length mismatch alone would also raise ArgumentError after overflow.
+    @test_throws "2n + 1 must fit in Int" GeneralPauli(typemax(Int) ÷ 2 + 1, 3, Int[])
+    @test_throws ArgumentError GeneralPauli(OffsetPauliInput(2), 0)
+    @test_throws ArgumentError GeneralPauli(OffsetPauliInput(2), Int8(0))
+    for v in (OffsetPauliInput(2), OffsetPauliInput(3))
+        @test_throws ArgumentError GeneralPauli(1, 3, v)
+        tab = StabilizerTableau(3, 1; state=:Z)
+        @test_throws ArgumentError expect_int!(tab, v)
+        @test_throws ArgumentError expect!(tab, v)
+        @test_throws ArgumentError measure!(tab, v; outcome=0)
+        @test_throws ArgumentError dephase!(tab, v)
+    end
+
+    # The caller can still resize a borrowed vector after construction.
+    for len in (3, 2)
+        resize!(xz, len)
+        if isodd(len)
+            @test repr(op) == "GeneralPauli(<invalid xz length 3>)"
+        end
+        for TT in (StabilizerTableau, DestabilizerTableau), d in (2, 3)
+            tab = TT(d, 2; state=:Z)
+            for f in (expect_int!, expect!, measure!, dephase!)
+                @test_throws ArgumentError f(tab, op)
+            end
+        end
+    end
 end
 
 @testset "Operator materialization" begin

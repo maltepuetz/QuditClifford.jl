@@ -276,18 +276,18 @@ function Base.show(io::IO, op::_BuiltinFewQuditPauli)
 end
 
 """
-    GeneralPauli(xz::AbstractVector{<:Integer}, phase::Int)
+    GeneralPauli(xz::AbstractVector{<:Integer}, phase)
     GeneralPauli(n::Int, d::Int, op::AbstractVector{<:Integer})
 
 General Pauli operator backed by a dense `xz` vector of length `2n` and a phase exponent.
 The vector is ordered as `[x₁, …, xₙ, z₁, …, zₙ]`, and the operator is
 `ζ^phase ⊗_q X_q^{x_q} Z_q^{z_q}` with `ζ = i` at `d = 2` and `ζ = exp(2πi/d)`
-otherwise.
+otherwise. Both vector arguments must use one-based indexing.
 
 # Arguments
 - `xz`: the `2n` X and Z exponents. Exponents are reduced mod `d` only when a
   tableau consumes the operator, as for the sparse Pauli types.
-- `phase::Int`: the phase exponent.
+- `phase`: the phase exponent, converted to `Int`.
 - `n::Int`: the number of qudits, for the second form.
 - `d::Int`: not used; the dimension comes from the tableau that consumes the
   operator.
@@ -299,50 +299,47 @@ otherwise.
 copied, by `GeneralPauli(xz, phase)` and by `GeneralPauli(n, d, op)` when
 `length(op) == 2n`: later changes to the caller's vector change the operator.
 Every other input, including a `Vector{Int}` of length `2n + 1`, is copied.
+
+# Throws
+`ArgumentError` for offset axes, an invalid vector length or a register size
+outside `0:typemax(Int) ÷ 2`.
 """
 mutable struct GeneralPauli <: AbstractPauli
     xz::Vector{Int}
     phase::Int
-end
 
-function GeneralPauli(xz::AbstractVector{<:Integer}, phase::Int)
-    n = length(xz) ÷ 2
-    (2n == length(xz)) || throw(ArgumentError("xz must have even length (2n)."))
-    xz_copy = Vector{Int}(undef, length(xz))
-    @inbounds for i in eachindex(xz)
-        xz_copy[i] = Int(xz[i])
+    # Check the borrowing path too. A generated Vector{Int} constructor
+    # would take precedence over a check on AbstractVector.
+    function GeneralPauli(xz::AbstractVector, phase)
+        Base.require_one_based_indexing(xz)
+        iseven(length(xz)) || throw(ArgumentError("xz must have even length (2n)."))
+        return new(xz isa Vector{Int} ? xz : Vector{Int}(xz), phase)
     end
-    return GeneralPauli(xz_copy, phase)
 end
 
-function GeneralPauli(n::Int, d::Int, op::AbstractVector{<:Integer})
+# Retain the default converting constructor for other convertible inputs.
+GeneralPauli(xz, phase) = GeneralPauli(convert(Vector{Int}, xz), phase)
+
+@inline function GeneralPauli(n::Int, d::Int, op::AbstractVector{<:Integer})
+    0 <= n <= typemax(Int) ÷ 2 || throw(ArgumentError(
+        "The number of qudits must be nonnegative and 2n + 1 must fit in Int."))
     len = length(op)
-    (len == 2n || len == 2n + 1) || throw(ArgumentError("Operator must have length 2n or 2n+1."))
-    if len == 2n + 1
-        phase = Int(op[2n + 1])
-        if op isa Vector{Int}
-            return GeneralPauli(op[1:2n], phase)
-        end
-        xz_copy = Vector{Int}(undef, 2n)
-        @inbounds for i in 1:2n
-            xz_copy[i] = Int(op[i])
-        end
-        return GeneralPauli(xz_copy, phase)
-    else
-        phase = 0
-        if op isa Vector{Int}
-            return GeneralPauli(op, phase)
-        end
-        xz_copy = Vector{Int}(undef, 2n)
-        @inbounds for i in 1:2n
-            xz_copy[i] = Int(op[i])
-        end
-        return GeneralPauli(xz_copy, phase)
-    end
+    len == 2n && return GeneralPauli(op, 0)
+    len == 2n + 1 || throw(ArgumentError("Operator must have length 2n or 2n+1."))
+    Base.require_one_based_indexing(op)
+    # A custom view of the prefix can be a caller-owned Vector{Int}, which
+    # the two-argument constructor would borrow. Always own the prefix here.
+    phase = Int(op[2n + 1])
+    xz = Vector{Int}(undef, 2n)
+    copyto!(xz, 1, op, 1, 2n)
+    return GeneralPauli(xz, phase)
 end
 
 function Base.show(io::IO, op::GeneralPauli)
-    n = length(op.xz) ÷ 2
+    # A resized, invalid operator must still be printable in diagnostics.
+    len = length(op.xz)
+    isodd(len) && return print(io, "GeneralPauli(<invalid xz length ", len, ">)")
+    n = len ÷ 2
     return _show_pauli(
         io,
         Base.OneTo(n),

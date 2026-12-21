@@ -78,6 +78,11 @@ v = (x_1, \ldots, x_n, z_1, \ldots, z_n),
 
 and a plain vector may carry the phase exponent as an extra entry `2n + 1`.
 
+Use a one-based vector. `GeneralPauli(xz, phase)` and `GeneralPauli(n, d, xz)`
+borrow a `Vector{Int}` of length `2n`, so changing an entry changes the operator.
+Pass `copy(xz)` if you want an independent operator. Other vector types and
+vectors with a trailing phase are copied.
+
 ## Tableau layout
 
 A tableau stores generators in **columns**. For `n` qudits,
