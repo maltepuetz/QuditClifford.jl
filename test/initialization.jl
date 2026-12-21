@@ -69,6 +69,7 @@ end
 
                 # reset! should not allocate (after warm-up)
                 @test init_reset_allocs(tab_reset; state=:mixed) == 0
+                @test init_reset_allocs(tab_reset; state=:product, basis=:Y) == 0
                 basis_vec = [:Z, :X]
                 @test init_reset_allocs(tab_reset; state=:product, basis=basis_vec) == 0
                 @test init_reset_allocs(tab_reset, :ghz) == 0
@@ -622,6 +623,13 @@ Base.size(o::init_ZeroBasedBasis) = size(o.v)
 Base.axes(o::init_ZeroBasedBasis) = (0:(length(o.v) - 1),)
 Base.getindex(o::init_ZeroBasedBasis, i::Int) = o.v[i + 1]
 
+struct init_WideLengthBasis <: AbstractVector{Symbol}
+    v::Vector{Symbol}
+end
+Base.size(o::init_WideLengthBasis) = size(o.v)
+Base.length(o::init_WideLengthBasis) = Int128(length(o.v))
+Base.getindex(o::init_WideLengthBasis, i::Int) = o.v[i]
+
 # Every field of a tableau as independent copies; the inversion strategy, never
 # mutated, by identity.
 init_snapshot(tab) = Tuple(f === :inversemod ? objectid(tab.inversemod) :
@@ -684,15 +692,46 @@ init_snapshot(tab) = Tuple(f === :inversemod ? objectid(tab.inversemod) :
         @test isapprox(p1, fill(1 / 3, 3); atol=1e-12)
     end
 
+    for TT in (StabilizerTableau, DestabilizerTableau), storephase in (true, false)
+        t = TT(2, 2; state=:Y, eltype=Int, storephase)
+        snap = init_snapshot(t)
+        for (state, basis) in ((:prod, [:X, :invalid]), (:product_state, (:X, 2)),
+                               (:X, :Y), (:X, [:X, :X]), (:mixed, :X), (:ghz, :X),
+                               (:unknown, :Z), (:product, init_WideLengthBasis([:X])))
+            @test_throws ArgumentError reset!(t; state, basis)
+            @test init_snapshot(t) == snap
+        end
+        reset!(t; state=:product, basis=init_WideLengthBasis([:X, :Z]))
+        @test t == TT(2, 2; state=:product, basis=(:X, :Z), eltype=Int, storephase)
+    end
+
     # Valid bases still work, through every accepted container, and reuse the
     # tableau's storage.
     for TT in (StabilizerTableau, DestabilizerTableau), layout in (:generator, :qudit)
         t = TT(2, 3; state=:mixed, layout)
-        sx = t.stab_x
+        sx, sz, phase = t.stab_x, t.stab_z, t.phase
+        duals = TT === DestabilizerTableau ? (t.destab_x, t.destab_z) : nothing
         for basis in (:y, [:x, :Y, :z], (:X, :y, :Z), view([:Z, :X, :Y, :Z], 2:4))
             reset!(t; state=:product, basis)
             @test t == TT(2, 3; state=:product, basis, layout)
-            @test t.stab_x === sx
+            @test t.stab_x === sx && t.stab_z === sz && t.phase === phase
+            if TT === DestabilizerTableau
+                @test (t.destab_x, t.destab_z) === duals
+            end
         end
+    end
+end
+
+@testset "A product reset uses the same basis for stabilizers and duals" begin
+    for d in (2, 3), layout in (:generator, :qudit), other in (:Z, :invalid)
+        t = DestabilizerTableau(d, 2; state=:ghz, layout)
+        # The indices change from [1, 1] to [1, 2] during reset, before
+        # the dual builder reads the basis.
+        basis = view([:X, other], t.support_lo)
+        @test basis == [:X, :X]
+        ref = DestabilizerTableau(d, 2; state=:product, basis=copy(basis), layout)
+        reset!(t; state=:product, basis)
+        @test stabilizer_matrix(t) == stabilizer_matrix(ref)
+        @test destabilizer_matrix(t) == destabilizer_matrix(ref)
     end
 end

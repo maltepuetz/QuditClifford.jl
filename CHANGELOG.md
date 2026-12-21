@@ -13,7 +13,9 @@ dependency bump — carries the `skip-changelog` label instead.
 - `reset!(tab; state = :product, basis)` now checks the entire basis before
   writing to the tableau. A rejected basis used to leave a partially
   written state and could change the result of the next measurement.
-  Constructors and resets now reject basis vectors with offset axes.
+  Preset constructors and whole-tableau resets now reject basis vectors with
+  offset axes. A reset also preserves the original basis when its indices
+  share storage with the tableau.
 
 ### Performance
 
